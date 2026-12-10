@@ -1,0 +1,120 @@
+# Builds Word Search for Windows and macOS on GitHub's computers, runs the tests on both, and publishes
+# the installers on this repository's Releases page.
+#
+#   Push a tag like v0.3.0 (or Actions tab -> "Build Word Search" -> Run workflow)
+#   -> Releases gets "Word Search <version>" with:
+#        Word-Search-Setup-<version>.exe     Windows installer
+#        Word-Search-<version>-arm64.dmg     Mac with Apple chip (M1 and newer)
+#
+# No secrets are needed: the built-in token publishes to this same repository.
+# The actions are pinned to exact commits, and the packages come from package-lock.json (npm ci).
+name: Build Word Search
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      release:
+        description: 'Publish on the Releases page'
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  # 1. Make the release first, so each build below can add its files to it.
+  release:
+    if: startsWith(github.ref, 'refs/tags/') || github.event.inputs.release != 'false'
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.v.outputs.tag }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Read version
+        id: v
+        run: |
+          echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+          echo "tag=v$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        with:
+          tag_name: ${{ steps.v.outputs.tag }}
+          name: Word Search ${{ steps.v.outputs.version }}
+          make_latest: true
+          body: |
+            ## Download
+
+            | Computer | File |
+            |---|---|
+            | **Windows** | `Word-Search-Setup-${{ steps.v.outputs.version }}.exe` |
+            | **Mac with Apple chip** (M1 and newer) | `Word-Search-${{ steps.v.outputs.version }}-arm64.dmg` |
+
+            **Windows:** run the Setup file. If "Windows protected your PC" appears, click *More info -> Run anyway*. Your folder and settings are kept when you install a new version.
+
+            **Mac:** open the .dmg and drag Word Search to Applications. The first time, macOS may say it can't check the app for malicious software: open *System Settings -> Privacy & Security* and click *Open Anyway* (once). If it ever says the app is damaged, run in Terminal: `xattr -cr "/Applications/Word Search.app"`.
+
+  # 2. Test and build on Windows and on a Mac with Apple chip, then add the files to the release.
+  build:
+    needs: release
+    if: ${{ !cancelled() && needs.release.result != 'failure' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: windows-x64
+            args: --win --x64
+            files: |
+              dist/Word-Search-Setup-*.exe
+          - os: macos-latest
+            target: macos-arm64
+            args: --mac --arm64
+            files: |
+              dist/Word-Search-*-arm64.dmg
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+
+      - name: Install
+        run: npm ci
+
+      - name: Test
+        run: npm test
+
+      - name: Build
+        run: npx electron-builder ${{ matrix.args }} --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false # no paid certificate; the Mac app is signed ad-hoc (build.mac.identity "-")
+
+      # The whole Mac app must carry a valid (ad-hoc) signature: otherwise macOS calls a downloaded copy
+      # "damaged" instead of offering "Open Anyway".
+      - name: Check the Mac app's signature
+        if: runner.os == 'macOS'
+        run: |
+          APP="$(ls -d dist/mac*/*.app | head -1)"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          codesign -dv "$APP" 2>&1 | grep -E 'Signature=|flags='
+
+      - name: Add the files to the release
+        if: needs.release.result == 'success'
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        with:
+          tag_name: ${{ needs.release.outputs.tag }}
+          fail_on_unmatched_files: true
+          files: ${{ matrix.files }}
+
+      - name: Keep the files for 3 days (run not published)
+        if: needs.release.result != 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: word-search-${{ matrix.target }}
+          path: ${{ matrix.files }}
+          retention-days: 3
+          if-no-files-found: error

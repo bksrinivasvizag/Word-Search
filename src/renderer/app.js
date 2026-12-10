@@ -192,7 +192,7 @@ function showFolder(root) {
   state.root = root;
   $('folderBtn').textContent = root || 'Choose folder';
   $('folderBtn').title = root ? `${root}\nClick to change folder` : 'Choose folder';
-  $('empty').querySelector('.empty-title').textContent = root ? 'Search a word to see the files that contain it' : 'Choose a folder of murli Word files';
+  $('empty').querySelector('.empty-title').textContent = root ? 'Search a word to see the files that contain it' : 'Choose a folder of documents';
   $('empty').querySelector('.muted').textContent = root
     ? 'Click a file in the list to open it here with every match highlighted.'
     : 'Every .docx file in it and its subfolders is read once. After that, searches are instant.';

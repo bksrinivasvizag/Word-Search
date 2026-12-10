@@ -9,7 +9,25 @@ const { TYPES, ALL_TYPES, extOf, readHtml } = require('./readers');
 // MURLI_AUTOTEST runs the app against a folder, searches, opens the first result,
 // saves a screenshot and quits. Used to check the app without clicking through it.
 const AUTOTEST = process.env.MURLI_AUTOTEST ? JSON.parse(process.env.MURLI_AUTOTEST) : null;
-if (AUTOTEST) app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'murli-search-test-')));
+if (AUTOTEST) app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'word-search-test-')));
+else carryOverFromOldName();
+
+// The app was called "Murli Search" before 0.3.0. Bring its last folder, theme, file types,
+// window layout and file cache over once, so the rename loses nothing.
+function carryOverFromOldName() {
+  try {
+    const now = app.getPath('userData');
+    const before = path.join(app.getPath('appData'), 'Murli Search');
+    if (now === before || fs.existsSync(path.join(now, 'settings.json')) || !fs.existsSync(path.join(before, 'settings.json'))) return;
+    fs.mkdirSync(now, { recursive: true });
+    for (const item of ['settings.json', 'cache', 'Local Storage']) {
+      const from = path.join(before, item);
+      if (fs.existsSync(from)) fs.cpSync(from, path.join(now, item), { recursive: true });
+    }
+  } catch {
+    // Nothing to carry over, or it can't be read: the app starts fresh.
+  }
+}
 
 const HOTKEY = 'CommandOrControl+Shift+F';
 
@@ -178,7 +196,7 @@ function registerIpc() {
     // Start the dialog in the folder used last time (it may be a network share), not in Downloads.
     const last = (index && index.root) || readSettings().folder;
     const res = await dialog.showOpenDialog(win, {
-      title: 'Choose the murli folder',
+      title: 'Choose the folder to search',
       properties: ['openDirectory'],
       ...(last ? { defaultPath: last } : {}),
     });
@@ -219,7 +237,8 @@ function createWindow() {
     height: 820,
     minWidth: 900,
     minHeight: 560,
-    title: 'Murli Search',
+    title: 'Word Search',
+    icon: path.join(__dirname, 'assets', 'icon.png'),
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#1c1c1b' : '#ffffff',
     show: !AUTOTEST,
     webPreferences: {

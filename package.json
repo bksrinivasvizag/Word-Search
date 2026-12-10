@@ -1,7 +1,7 @@
 {
   "name": "murli-word-search",
-  "productName": "Murli Search",
-  "version": "0.2.0",
+  "productName": "Word Search",
+  "version": "0.3.0",
   "description": "Search a word across a folder of Telugu, Hindi and English Word files and open each file with the word highlighted.",
   "main": "src/main.js",
   "private": true,
@@ -9,22 +9,44 @@
     "start": "electron .",
     "test": "node --test test/",
     "samples": "node scripts/make-samples.js",
+    "icons": "electron scripts/make-icons.js",
     "dist:win": "electron-builder --win",
     "dist:mac": "electron-builder --mac"
   },
   "build": {
     "appId": "org.murli.wordsearch",
-    "productName": "Murli Search",
+    "productName": "Word Search",
     "files": [
       "src/**/*",
       "package.json"
     ],
     "win": {
-      "target": "nsis"
+      "target": "nsis",
+      "icon": "build/icon.ico"
     },
     "mac": {
       "target": "dmg",
-      "category": "public.app-category.productivity"
+      "category": "public.app-category.productivity",
+      "icon": "build/icon.png",
+      "identity": "-",
+      "hardenedRuntime": false
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Word Search",
+      "uninstallDisplayName": "Word Search",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "artifactName": "Word-Search-Setup-${version}.${ext}"
+    },
+    "dmg": {
+      "artifactName": "Word-Search-${version}-${arch}.${ext}"
+    },
+    "directories": {
+      "buildResources": "build"
     }
   },
   "dependencies": {
@@ -35,5 +57,10 @@
   "devDependencies": {
     "electron": "^45.7.0",
     "electron-builder": "^26.18.0"
-  }
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/bksrinivasvizag/Word-Search.git"
+  },
+  "author": "bksrinivasvizag"
 }

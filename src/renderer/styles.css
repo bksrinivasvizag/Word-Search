@@ -96,6 +96,7 @@ select {
   padding: 0 14px;
   border-bottom: 1px solid var(--border);
 }
+.app-logo { display: block; width: 22px; height: 22px; margin-right: -2px; }
 .app-name { font-weight: 600; font-size: 15px; }
 .theme-btn { font-size: 15px; }
 .folder { border-color: transparent; color: var(--text-2); max-width: 46vw; overflow: hidden; text-overflow: ellipsis; }
