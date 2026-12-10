@@ -21,7 +21,7 @@ npm install
 npm start
 ```
 
-The first time, choose your murli folder. (Until 0.4.0 the app was called Murli Search; its saved folder and settings carry over.) Every document in it and its subfolders is read once, with progress shown in the bar at the top of the window. The text is cached, so later starts are instant, and only new or changed files are read again. The folder dialog opens at the folder you used last, and clicking the folder name in the header lists your last 10 folders: click one to switch to it (each keeps its own cache, so switching back is instant), or × to remove it from the list.
+The first time, choose your murli folder. (Until 0.3.0 the app was called Murli Search; its saved folder and settings carry over.) Every document in it and its subfolders is read once, with progress shown in the bar at the top of the window. The text is cached, so later starts are instant, and only new or changed files are read again. The folder dialog opens at the folder you used last, and clicking the folder name in the header lists your last 10 folders: click one to switch to it (each keeps its own cache, so switching back is instant), or × to remove it from the list.
 
 - **File types** (next to the folder at the top): tick which types to search: Word `.docx`, Word 97–2003 `.doc`, Rich Text `.rtf`, OpenDocument `.odt`, plain text `.txt`. All are ticked at first. Each type shows how many files the folder has. The real format is read from the file itself, so an RTF saved with a `.doc` name still works.
 - **New files:** on a local drive, new or changed files are picked up at once. On a network share (such as `\\NAS\Murlis`), the folder is checked every 10 minutes, and **↻** checks it right away.
