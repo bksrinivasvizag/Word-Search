@@ -1,7 +1,7 @@
 {
   "name": "murli-word-search",
   "productName": "Word Search",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Search a word across a folder of Telugu, Hindi and English Word files and open each file with the word highlighted.",
   "main": "src/main.js",
   "private": true,

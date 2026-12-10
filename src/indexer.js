@@ -126,7 +126,14 @@ class FolderIndex {
     return this.busy;
   }
 
+  // Stops a refresh that is running (when another folder is opened). What was read so far is
+  // kept in the cache; the rest is read the next time this folder is opened.
+  stop() {
+    this.stopped = true;
+  }
+
   async _refresh(onProgress) {
+    if (this.stopped) return this.stats();
     const files = [];
     await walk(this.root, this.types, files);
 
@@ -157,7 +164,7 @@ class FolderIndex {
     onProgress({ done, total: todo.length });
     let next = 0;
     const worker = async () => {
-      while (next < todo.length) {
+      while (!this.stopped && next < todo.length) {
         const { full, rel, st } = todo[next++];
         try {
           this.docs.set(rel, this.makeDoc(rel, st.mtimeMs, st.size, await readText(full)));

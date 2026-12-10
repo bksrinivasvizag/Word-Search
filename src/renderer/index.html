@@ -10,7 +10,10 @@
   <header class="top">
     <img class="app-logo" src="../assets/logo.svg" alt="" width="22" height="22">
     <span class="app-name">Word Search</span>
-    <button id="folderBtn" class="folder" title="Change folder">Choose folder</button>
+    <div class="folder-wrap">
+      <button id="folderBtn" class="folder" aria-haspopup="true" aria-expanded="false" title="Choose folder">Choose folder</button>
+      <div id="folderPanel" class="types-panel folder-panel hidden" role="menu" aria-label="Recent folders"></div>
+    </div>
     <div class="types-wrap">
       <button id="typesBtn" class="types-btn" aria-haspopup="true" aria-expanded="false" title="Choose which file types to search">All file types</button>
       <div id="typesPanel" class="types-panel hidden" role="group" aria-label="File types to search"></div>

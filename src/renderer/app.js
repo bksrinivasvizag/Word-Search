@@ -188,10 +188,73 @@ function toggleTypes(open) {
   $('typesBtn').setAttribute('aria-expanded', String(show));
 }
 
+/* ---------- Recent folders (the folder button's drop-down) ---------- */
+async function renderFolders() {
+  const panel = $('folderPanel');
+  panel.textContent = '';
+  let list = [];
+  try {
+    list = await murli.recentFolders();
+  } catch {
+    // no list: only "Choose another folder"
+  }
+  if (list.length) panel.append(el('div', 'heading', 'Recent folders'));
+  for (const root of list) {
+    const row = el('div', 'recent' + (root === state.root ? ' current' : ''));
+    const open = el('button', 'open');
+    open.setAttribute('role', 'menuitem');
+    open.title = root;
+    const name = document.createElement('bdi');
+    name.textContent = root;
+    open.append(name);
+    open.addEventListener('click', () => useFolder(root));
+    const forget = el('button', 'forget', '\u00d7');
+    forget.title = 'Remove from this list';
+    forget.setAttribute('aria-label', `Remove ${root} from this list`);
+    forget.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      await murli.forgetFolder(root);
+      renderFolders();
+    });
+    row.append(open, forget);
+    panel.append(row);
+  }
+  const choose = el('button', 'choose', 'Choose another folder\u2026');
+  choose.setAttribute('role', 'menuitem');
+  choose.addEventListener('click', () => {
+    toggleFolders(false);
+    pickFolder();
+  });
+  panel.append(choose);
+}
+
+async function toggleFolders(open) {
+  const panel = $('folderPanel');
+  const show = open ?? panel.classList.contains('hidden');
+  if (show) await renderFolders();
+  panel.classList.toggle('hidden', !show);
+  $('folderBtn').setAttribute('aria-expanded', String(show));
+  if (show) {
+    const first = panel.querySelector('button');
+    if (first) first.focus();
+  }
+}
+
+async function useFolder(root) {
+  toggleFolders(false);
+  if (root === state.root) return;
+  try {
+    await murli.useFolder(root);
+  } catch (e) {
+    progress.error('index', String((e && e.message) || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''));
+  }
+}
+
 function showFolder(root) {
   state.root = root;
   $('folderBtn').textContent = root || 'Choose folder';
-  $('folderBtn').title = root ? `${root}\nClick to change folder` : 'Choose folder';
+  $('folderBtn').classList.toggle('has-root', !!root);
+  $('folderBtn').title = root ? `${root}\nClick for recent folders` : 'Choose folder';
   $('empty').querySelector('.empty-title').textContent = root ? 'Search a word to see the files that contain it' : 'Choose a folder of documents';
   $('empty').querySelector('.muted').textContent = root
     ? 'Click a file in the list to open it here with every match highlighted.'
@@ -486,7 +549,7 @@ murli.onAppError((message) => progress.error('app', `Something went wrong: ${mes
 })();
 
 /* ---------- Wiring ---------- */
-$('folderBtn').addEventListener('click', pickFolder);
+$('folderBtn').addEventListener('click', () => (state.root ? toggleFolders() : pickFolder()));
 
 /* ---------- Light / dark theme ---------- */
 const darkQuery = window.matchMedia('(prefers-color-scheme: dark)');
@@ -502,9 +565,13 @@ showThemeButton();
 $('typesBtn').addEventListener('click', () => toggleTypes());
 document.addEventListener('mousedown', (e) => {
   if (!e.target.closest('.types-wrap')) toggleTypes(false);
+  if (!e.target.closest('.folder-wrap')) toggleFolders(false);
 });
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') toggleTypes(false);
+  if (e.key === 'Escape') {
+    toggleTypes(false);
+    toggleFolders(false);
+  }
 });
 $('emptyFolderBtn').addEventListener('click', pickFolder);
 $('refreshBtn').addEventListener('click', () => {

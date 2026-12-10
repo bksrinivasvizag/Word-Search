@@ -99,7 +99,34 @@ select {
 .app-logo { display: block; width: 22px; height: 22px; margin-right: -2px; }
 .app-name { font-weight: 600; font-size: 15px; }
 .theme-btn { font-size: 15px; }
-.folder { border-color: transparent; color: var(--text-2); max-width: 46vw; overflow: hidden; text-overflow: ellipsis; }
+.folder-wrap { position: relative; min-width: 0; }
+.folder { border-color: transparent; color: var(--text-2); max-width: 46vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folder.has-root::after { content: " \25BE"; font-size: 10px; }
+.folder-panel { min-width: 340px; max-width: min(640px, 80vw); }
+.folder-panel .recent { display: flex; align-items: center; border-radius: 7px; }
+.folder-panel .recent:hover { background: var(--bg-hover); }
+.folder-panel .recent.current .open { color: var(--accent); font-weight: 600; }
+.folder-panel .open, .folder-panel .choose {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  padding: 7px 8px;
+  font-size: 13.5px;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl; /* long paths keep their end (the folder's own name) in view */
+}
+.folder-panel .open bdi { direction: ltr; unicode-bidi: isolate; }
+.folder-panel .forget { border: 0; background: none; color: var(--text-3); padding: 4px 8px; font-size: 15px; visibility: hidden; }
+.folder-panel .recent:hover .forget, .folder-panel .forget:focus-visible { visibility: visible; }
+.folder-panel .forget:hover { color: var(--text); }
+.folder-panel .heading { padding: 6px 8px 4px; font-size: 11.5px; color: var(--text-3); text-transform: uppercase; letter-spacing: 0.04em; }
+.folder-panel .choose { direction: ltr; border-top: 1px solid var(--border); border-radius: 0 0 7px 7px; margin-top: 4px; width: 100%; color: var(--accent); }
+.folder-panel .choose:hover { background: var(--bg-hover); }
 .folder:hover { border-color: var(--border); }
 .progress-label { font-size: 12.5px; color: var(--text-2); transition: opacity 0.4s; }
 .progress-label.error { color: var(--danger); }

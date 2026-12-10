@@ -9,6 +9,9 @@ const on = (channel) => (fn) => {
 contextBridge.exposeInMainWorld('murli', {
   getState: () => ipcRenderer.invoke('get-state'),
   pickFolder: () => ipcRenderer.invoke('pick-folder'),
+  recentFolders: () => ipcRenderer.invoke('recent-folders'),
+  useFolder: (root) => ipcRenderer.invoke('use-folder', root),
+  forgetFolder: (root) => ipcRenderer.invoke('forget-folder', root),
   refresh: () => ipcRenderer.invoke('refresh'),
   getTypes: () => ipcRenderer.invoke('get-types'),
   setTypes: (types) => ipcRenderer.invoke('set-types', types),

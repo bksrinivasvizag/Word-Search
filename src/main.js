@@ -52,6 +52,21 @@ function writeSettings(patch) {
   fs.writeFileSync(settingsPath(), JSON.stringify(next, null, 2));
 }
 
+// Folders opened before, newest first: the header's folder button lists them.
+const MAX_RECENT = 10;
+
+function recentFolders() {
+  const { folder, recentFolders: saved } = readSettings();
+  const list = Array.isArray(saved) ? saved.filter((f) => typeof f === 'string' && f) : [];
+  if (folder && !list.includes(folder)) list.unshift(folder);
+  return list.slice(0, MAX_RECENT);
+}
+
+function rememberFolder(root) {
+  const list = [root, ...recentFolders().filter((f) => f !== root)].slice(0, MAX_RECENT);
+  writeSettings({ folder: root, recentFolders: list });
+}
+
 // The file types to search; all document types unless the user unticked some.
 function chosenTypes() {
   const saved = readSettings().types;
@@ -70,7 +85,11 @@ function progress(task, done, total) {
 
 async function reindex() {
   if (!index) return null;
-  const stats = await index.refresh(({ done, total }) => progress('index', done, total));
+  const current = index;
+  const stats = await current.refresh(({ done, total }) => {
+    if (index === current) progress('index', done, total);
+  });
+  if (index !== current) return null; // another folder was opened meanwhile
   progress('index', 1, 1);
   send('index-ready', stats);
   return stats;
@@ -118,6 +137,7 @@ function watchFolder(root) {
 }
 
 async function openFolder(root) {
+  if (index) index.stop();
   index = new FolderIndex(root, path.join(app.getPath('userData'), 'cache'), chosenTypes());
   send('folder', { root });
   progress('index', 0, 0);
@@ -201,8 +221,27 @@ function registerIpc() {
       ...(last ? { defaultPath: last } : {}),
     });
     if (res.canceled || !res.filePaths[0]) return null;
-    writeSettings({ folder: res.filePaths[0] });
+    rememberFolder(res.filePaths[0]);
     return openFolder(res.filePaths[0]);
+  });
+
+  ipcMain.handle('recent-folders', () => recentFolders());
+
+  // Opens a folder from the recent list (only those: the page can't open just any path).
+  ipcMain.handle('use-folder', async (_e, root) => {
+    if (!recentFolders().includes(root)) throw new Error('Not in the recent folders');
+    try {
+      if (!(await fs.promises.stat(root)).isDirectory()) throw new Error();
+    } catch {
+      throw new Error(`Can't reach ${root}`);
+    }
+    rememberFolder(root);
+    return openFolder(root);
+  });
+
+  ipcMain.handle('forget-folder', (_e, root) => {
+    writeSettings({ recentFolders: recentFolders().filter((f) => f !== root) });
+    return recentFolders();
   });
 
   ipcMain.handle('refresh', () => reindex());
@@ -258,6 +297,8 @@ async function runAutotest() {
   const { folder, query, mode = 'starts', out } = AUTOTEST;
   await new Promise((r) => win.webContents.once('did-finish-load', r));
   win.setSize(1280, 820);
+  for (const f of [...(AUTOTEST.recent || [])].reverse()) rememberFolder(f);
+  rememberFolder(folder);
   await openFolder(folder);
   const result = await win.webContents.executeJavaScript(`window.__autotest(${JSON.stringify(query)}, ${JSON.stringify(mode)})`);
   console.log(`AUTOTEST ${JSON.stringify(result)}`);
@@ -265,7 +306,7 @@ async function runAutotest() {
     `({ textMatch: typeof TextMatch, doc: document.getElementById('docName').textContent, marks: document.querySelectorAll('#doc mark').length, current: [...document.querySelectorAll('#doc mark.cur')].map((m) => m.textContent).join('|'), rows: document.querySelectorAll('#results li').length })`
   );
   console.log(`AUTOTEST-DOM ${JSON.stringify(dom)}`);
-  if (AUTOTEST.js) await win.webContents.executeJavaScript(AUTOTEST.js); // e.g. open a menu before the screenshot
+  if (AUTOTEST.js) console.log(`AUTOTEST-JS ${JSON.stringify(await win.webContents.executeJavaScript(AUTOTEST.js))}`); // e.g. open a menu before the screenshot
   await new Promise((r) => setTimeout(r, 300));
   const image = await win.webContents.capturePage();
   fs.writeFileSync(out, image.toPNG());
