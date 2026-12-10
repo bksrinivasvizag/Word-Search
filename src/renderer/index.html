@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'">
+  <title>Murli Search</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="top">
+    <span class="app-name">Murli Search</span>
+    <button id="folderBtn" class="folder" title="Change folder">Choose folder</button>
+    <span class="spacer"></span>
+    <span id="progressLabel" class="progress-label" aria-live="polite"></span>
+    <button id="refreshBtn" class="icon-btn" title="Check the folder for new or changed files" aria-label="Refresh">&#x21bb;</button>
+    <div id="progress" class="progress" role="progressbar" aria-label="Progress"><div class="bar"></div></div>
+  </header>
+
+  <main id="split" class="split">
+    <section class="left" aria-label="Search">
+      <div class="search-box">
+        <input id="query" type="search" placeholder="Type or paste a word" autocomplete="off" spellcheck="false" aria-label="Search word">
+        <div class="modes" role="radiogroup" aria-label="Match">
+          <button data-mode="exact" role="radio">Exact word</button>
+          <button data-mode="starts" role="radio" class="on">Starts with</button>
+          <button data-mode="contains" role="radio">Contains</button>
+        </div>
+        <div class="filters">
+          <select id="lang" aria-label="Language">
+            <option value="all">All languages</option>
+            <option value="te">Telugu</option>
+            <option value="hi">Hindi</option>
+            <option value="en">English</option>
+          </select>
+          <select id="year" aria-label="Year"><option value="all">All years</option></select>
+        </div>
+      </div>
+      <div class="summary">
+        <span id="summary"></span>
+        <select id="sort" aria-label="Sort">
+          <option value="date">Newest first</option>
+          <option value="count">Most matches</option>
+        </select>
+      </div>
+      <ol id="results" class="results"></ol>
+      <footer id="footer" class="footer"></footer>
+    </section>
+
+    <div id="divider" class="divider" role="separator" aria-orientation="vertical" title="Drag to resize"></div>
+
+    <section class="right" aria-label="Document">
+      <div id="docBar" class="doc-bar hidden">
+        <div class="doc-title">
+          <span id="docName"></span>
+          <span id="docDate" class="muted"></span>
+        </div>
+        <span class="spacer"></span>
+        <button id="prevBtn" class="icon-btn" title="Previous match (Shift+Enter)" aria-label="Previous match">&#x2039;</button>
+        <span id="matchPos" class="match-pos"></span>
+        <button id="nextBtn" class="icon-btn" title="Next match (Enter)" aria-label="Next match">&#x203a;</button>
+        <span class="sep"></span>
+        <button id="smallerBtn" class="icon-btn" title="Smaller text" aria-label="Smaller text">A&#x2212;</button>
+        <button id="largerBtn" class="icon-btn" title="Larger text" aria-label="Larger text">A+</button>
+      </div>
+      <div id="docActions" class="doc-actions hidden">
+        <button id="wordBtn" class="primary">Open in Word</button>
+        <span id="sameDate"></span>
+        <button id="copyBtn">Copy paragraph</button>
+      </div>
+      <article id="doc" class="doc" tabindex="-1"></article>
+      <div id="empty" class="empty">
+        <p class="empty-title">Choose a folder of murli Word files</p>
+        <p class="muted">Every .docx file in it and its subfolders is read once. After that, searches are instant.</p>
+        <button id="emptyFolderBtn" class="primary">Choose folder</button>
+      </div>
+    </section>
+  </main>
+
+  <button id="selSearch" class="sel-search hidden"></button>
+
+  <script src="../textmatch.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

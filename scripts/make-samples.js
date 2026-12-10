@@ -1,0 +1,102 @@
+// Writes a small folder of sample Word files (made-up text) to try the app and to run the tests:
+//   node scripts/make-samples.js [output folder]     (default: ./samples)
+// The files include the cases that trip up Telugu search: a word split across bold and normal
+// formatting, an invisible joiner inside a word, and a vowel sign stored in decomposed form.
+const fs = require('fs');
+const path = require('path');
+const JSZip = require('jszip');
+
+const out = path.resolve(process.argv[2] || path.join(__dirname, '..', 'samples'));
+
+const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+// paragraphs: array of strings, or arrays of runs { t, b } for mixed formatting
+function documentXml(paragraphs) {
+  const body = paragraphs
+    .map((p) => {
+      const runs = (typeof p === 'string' ? [{ t: p }] : p)
+        .map((r) => `<w:r>${r.b ? '<w:rPr><w:b/></w:rPr>' : ''}<w:t xml:space="preserve">${esc(r.t)}</w:t></w:r>`)
+        .join('');
+      return `<w:p>${runs}</w:p>`;
+    })
+    .join('');
+  return (
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+    '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' +
+    `<w:body>${body}<w:sectPr/></w:body></w:document>`
+  );
+}
+
+async function writeDocx(rel, paragraphs) {
+  const zip = new JSZip();
+  zip.file(
+    '[Content_Types].xml',
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+      '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+      '<Default Extension="xml" ContentType="application/xml"/>' +
+      '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>' +
+      '</Types>'
+  );
+  zip.file(
+    '_rels/.rels',
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>' +
+      '</Relationships>'
+  );
+  zip.file('word/document.xml', documentXml(paragraphs));
+  const file = path.join(out, rel);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' }));
+}
+
+const ZWNJ = '‌';
+const VAI_DECOMPOSED = 'ై'; // ై written as two code points
+
+const SAMPLES = {
+  'Telugu/Sakar_2025-03-15.docx': [
+    'ఉదయం మురళి · 15 మార్చి 2025',
+    'మధురమైన పిల్లలూ, బాబా మీకు ప్రతిరోజూ కొత్త విషయాలు వినిపిస్తున్నారు. ఈ విషయాలను ధారణ చేసి ఇతరులకు కూడా వినిపించండి.',
+    'బాబాను స్మృతి చేస్తూ ప్రతి కర్మ చేయండి. అప్పుడు మీ బుద్ధి శాంతిగా, స్థిరంగా ఉంటుంది.',
+    [{ t: 'ఈ రోజు ' }, { t: 'బా', b: true }, { t: 'బా చెప్పిన మాటలు గుర్తుంచుకోండి.' }],
+    'ప్రతి రోజు కొంత సమయం బాబాతో మాట్లాడండి, మీ రోజంతా తేలికగా గడుస్తుంది.',
+    `బా${ZWNJ}బా ఎల్లప్పుడూ తోడుగా ఉంటారు. శాంతి మీ సహజ స్వభావం.`,
+    'ధారణ: ప్రతి గంటకు ఒకసారి ఒక నిమిషం మౌనంగా ఉండి బాబాను గుర్తు చేసుకోండి.',
+  ],
+  'Telugu/Avyakt_2025-02-02.docx': [
+    'అవ్యక్త మురళి · 02-02-2025',
+    'ఈ రోజు బాబా పిల్లలందరినీ చూసి సంతోషిస్తున్నారు.',
+    'ప్రతి ఒక్కరూ తమ శ్రేష్ఠ స్థితిలో స్థిరంగా ఉండండి. శాంతి మీ శక్తి.',
+  ],
+  'Telugu/Sakar_2024-12-28.docx': [
+    'ఉదయం మురళి · 28 డిసెంబర్ 2024',
+    'బాబాతో సంబంధం జోడించి ఉంచుకోండి, అప్పుడు ప్రతి పని సులభం అవుతుంది.',
+    `మీ దృష్టి ఎల్లప్పుడూ మంచి వ${VAI_DECOMPOSED}పు ఉండాలి.`,
+  ],
+  'Telugu/Sakar_2024-11-11.docx': [
+    'ఉదయం మురళి · 11-11-2024',
+    'బాబా చెప్తున్నారు: ఉదయాన్నే లేచి కొంత సమయం శాంతిగా కూర్చోండి.',
+    'ఈ రోజు మొత్తం సంతోషంగా ఉండండి.',
+  ],
+  'Hindi/Sakar_2025-03-15.docx': [
+    'प्रातः मुरली · 15-03-2025',
+    'मीठे बच्चे, बाबा तुम्हें रोज़ नई बातें सुनाते हैं। इन बातों को धारण कर दूसरों को भी सुनाओ।',
+    'बाबा को याद करते हुए हर कर्म करो, तो बुद्धि शान्त और स्थिर रहेगी।',
+    'शान्ति तुम्हारा स्वधर्म है।',
+  ],
+  'English/Sakar_2025-03-15.docx': [
+    'Morning Murli · 15-03-2025',
+    'Sweet children, Baba tells you new things every day. Imbibe them and share them with others.',
+    "Remember baba while doing every action; then your intellect stays peaceful and stable. Baba's love is constant.",
+    'Peace is your original nature.',
+  ],
+};
+
+(async () => {
+  for (const [rel, paragraphs] of Object.entries(SAMPLES)) await writeDocx(rel, paragraphs);
+  // An old-format file (needs converting) and a Word lock file (must be ignored).
+  fs.writeFileSync(path.join(out, 'Telugu', 'Old_2019-05-01.doc'), 'placeholder for an old Word 97-2003 file');
+  fs.writeFileSync(path.join(out, 'Telugu', '~$kar_2025-03-15.docx'), 'Word lock file');
+  console.log(`Sample files written to ${out}`);
+})();

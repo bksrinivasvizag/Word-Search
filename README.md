@@ -1,0 +1,55 @@
+# Murli Search
+
+A desktop app for Windows and macOS. You choose a folder of murli Word files (Telugu, Hindi, English, all Unicode) and type or paste a word. The left block lists every file that contains it, with the date, the number of matches and a preview line. Clicking a file opens it in the right block, with every match highlighted.
+
+## Run it
+
+```powershell
+npm install
+npm start
+```
+
+The first time, choose your murli folder. Every `.docx` file in it and its subfolders is read once, with progress shown in the bar at the top of the window. The text is cached, so later starts are instant, and only new or changed files are read again. New files dropped into the folder are picked up automatically.
+
+To try the app without your own files, run `npm run samples`. It writes a few made-up Telugu, Hindi and English files to `samples/`; choose that folder in the app.
+
+## Searching
+
+| Match | Finds for బాబా |
+|---|---|
+| Exact word | బాబా only |
+| Starts with (default) | బాబా, బాబాను, బాబాతో, బాబాకు … |
+| Contains | the letters anywhere, even inside other words |
+
+- Several words match as a phrase.
+- English matching ignores capital and small letters.
+- Hidden joiner characters (ZWJ/ZWNJ) and composed or decomposed vowel signs don't stop a match.
+- A word split across formatting in Word (part bold, part normal) is still found and highlighted.
+- Filters: language (detected from the script) and year (read from the file name, or the first lines of the murli). Sort by newest first or by most matches.
+
+## In the document block
+
+- **‹ ›** (or F3 / Shift+F3) moves between matches. **A− / A+** changes the text size.
+- **Open in Word**: on Windows, opens the file read-only in Word with every occurrence highlighted, using Word's temporary highlight, which isn't saved. On macOS, opens the file and copies the word, so ⌘F and paste finds it.
+- **Same date** buttons open the murli of the same date in the other languages, when the folder has one.
+- **Copy paragraph** copies the paragraph with the current match (or the selected text), followed by its date and file name.
+- Select a word in the document to search for it.
+- From any program: copy a word (Ctrl+C), then press **Ctrl+Shift+F** (⌘⇧F on Mac) to search it here.
+
+## Notes
+
+- Old `.doc` files (Word 97–2003) aren't read. The footer counts them; convert them to `.docx` in Word.
+- Files in old non-Unicode fonts (Kruti Dev, Anu …) are read, but a Unicode search won't match them.
+
+## Development
+
+```powershell
+npm test
+```
+
+- `src/textmatch.js`: matching rules shared by the search and the viewer, so the list's count always equals the highlights.
+- `src/indexer.js`: reads the folder, caches text, searches.
+- `src/main.js`, `src/preload.js`: the Electron app.
+- `src/renderer/`: the window.
+
+Installers: `npm run dist:win` (on Windows) and `npm run dist:mac` (on a Mac). Without a code-signing certificate, Windows shows a SmartScreen warning. macOS needs an Apple Developer ID and notarization to open without a warning.
