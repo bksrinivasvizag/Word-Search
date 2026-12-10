@@ -2,12 +2,12 @@
 
 A desktop app for Windows and macOS. You choose a folder of murli documents (Telugu, Hindi, English, all Unicode) and type or paste a word. The left block lists every file that contains it, with the date, the number of matches and a preview line. Clicking a file opens it in the right block, with every match highlighted.
 
-## Download Word Search 0.4.0
+## Download Word Search 0.5.0
 
 | Computer | Download |
 |---|---|
-| **Windows** | [Word-Search-Setup-0.4.0.exe](https://github.com/bksrinivasvizag/Word-Search/releases/download/v0.4.0/Word-Search-Setup-0.4.0.exe) |
-| **Mac with Apple chip** (M1 and newer) | [Word-Search-0.4.0-arm64.dmg](https://github.com/bksrinivasvizag/Word-Search/releases/download/v0.4.0/Word-Search-0.4.0-arm64.dmg) |
+| **Windows** | [Word-Search-Setup-0.5.0.exe](https://github.com/bksrinivasvizag/Word-Search/releases/download/v0.5.0/Word-Search-Setup-0.5.0.exe) |
+| **Mac with Apple chip** (M1 and newer) | [Word-Search-0.5.0-arm64.dmg](https://github.com/bksrinivasvizag/Word-Search/releases/download/v0.5.0/Word-Search-0.5.0-arm64.dmg) |
 
 - **Windows:** run the Setup file. If "Windows protected your PC" appears, click *More info → Run anyway* (the installer isn't code-signed).
 - **Mac:** open the .dmg and drag Word Search to Applications. The first time, macOS may say it can't check the app: open *System Settings → Privacy & Security* and click *Open Anyway* (once). If it says the app is damaged, run `xattr -cr "/Applications/Word Search.app"` in Terminal.
@@ -23,7 +23,9 @@ npm start
 
 The first time, choose your murli folder. (Until 0.3.0 the app was called Murli Search; its saved folder and settings carry over.) Every document in it and its subfolders is read once, with progress shown in the bar at the top of the window. The text is cached, so later starts are instant, and only new or changed files are read again. The folder dialog opens at the folder you used last, and clicking the folder name in the header lists your last 10 folders: click one to switch to it (each keeps its own cache, so switching back is instant), or × to remove it from the list.
 
-- **File types** (next to the folder at the top): tick which types to search: Word `.docx`, Word 97–2003 `.doc`, Rich Text `.rtf`, OpenDocument `.odt`, plain text `.txt`. All are ticked at first. Each type shows how many files the folder has. The real format is read from the file itself, so an RTF saved with a `.doc` name still works.
+- **File types** (next to the folder at the top): tick which types to search: Word `.docx`, Word 97–2003 `.doc`, Rich Text `.rtf`, OpenDocument `.odt`, plain text `.txt`, PDF `.pdf`. All are ticked at first. Each type shows how many files the folder has. The real format is read from the file itself, so an RTF saved with a `.doc` name still works.
+- **PDF files:** the text inside the PDF is searched, and **Open PDF** opens it in your PDF viewer (the word is copied: press Ctrl+F and paste). A PDF that holds only pictures of text (a scan, or a page made for a TV screen) has no text to search; the bottom line counts such files. In Telugu and Hindi PDFs a space sometimes appears inside a word where letters are joined (అప్పు డు); the search allows for it, so అప్పుడు still finds it.
+- Recycle bins and NAS system folders (`#recycle`, `@eaDir`, `#snapshot`, `$RECYCLE.BIN`) are skipped.
 - **New files:** on a local drive, new or changed files are picked up at once. On a network share (such as `\\NAS\Murlis`), the folder is checked every 10 minutes, and **↻** checks it right away.
 
 To try the app without your own files, run `npm run samples`. It writes a few made-up Telugu, Hindi and English files (`.docx`, `.rtf`, `.odt`, `.txt`) to `samples/`; choose that folder in the app.
@@ -63,11 +65,11 @@ npm test
 ```
 
 - `src/textmatch.js`: matching rules shared by the search and the viewer, so the list's count always equals the highlights.
-- `src/readers.js`: reads .docx, .doc, .rtf, .odt and .txt.
+- `src/readers.js`: reads .docx, .doc, .rtf, .odt, .txt and .pdf (pdf.js).
 - `src/indexer.js`: reads the folder, caches text, searches.
 - `src/main.js`, `src/preload.js`: the Electron app.
 - `src/renderer/`: the window.
 
 The logo is `src/assets/logo.svg`; after changing it, `npm run icons` remakes the icon files in `build/` and `src/assets/icon.png`.
 
-Making a release: set the version in `package.json`, commit, tag it (`git tag -a v0.4.0`) and push with the tag. Build `npm run dist:win` on Windows and `npm run dist:mac` on a Mac with Apple chip (`npm test` first on each), then add both files to the release: `gh release upload v0.4.0 dist/Word-Search-Setup-0.4.0.exe` and the same for `Word-Search-0.4.0-arm64.dmg`. Without a code-signing certificate, Windows shows a SmartScreen warning, and the Mac app is signed ad-hoc (no Apple Developer ID), so macOS asks once to allow it. (`.github/workflows/build.yml` can do the same on GitHub's computers when run by hand from the Actions tab.)
+Making a release: set the version in `package.json`, commit, tag it (`git tag -a v0.5.0`) and push with the tag. Build `npm run dist:win` on Windows and `npm run dist:mac` on a Mac with Apple chip (`npm test` first on each), then add both files to the release: `gh release upload v0.5.0 dist/Word-Search-Setup-0.5.0.exe` and the same for `Word-Search-0.5.0-arm64.dmg`. Without a code-signing certificate, Windows shows a SmartScreen warning, and the Mac app is signed ad-hoc (no Apple Developer ID), so macOS asks once to allow it. (`.github/workflows/build.yml` can do the same on GitHub's computers when run by hand from the Actions tab.)

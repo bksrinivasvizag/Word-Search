@@ -14,6 +14,7 @@ const TYPES = [
   { ext: 'rtf', label: 'Rich Text (.rtf)' },
   { ext: 'odt', label: 'OpenDocument (.odt)' },
   { ext: 'txt', label: 'Plain text (.txt)' },
+  { ext: 'pdf', label: 'PDF (.pdf)' },
 ];
 const ALL_TYPES = TYPES.map((t) => t.ext);
 
@@ -23,6 +24,7 @@ function sniff(buf, ext) {
   if (buf.slice(0, 5).toString('latin1') === '{\\rtf') return 'rtf';
   if (buf[0] === 0x50 && buf[1] === 0x4b) return ext === 'odt' ? 'odt' : 'docx'; // ZIP
   if (buf[0] === 0xd0 && buf[1] === 0xcf && buf[2] === 0x11 && buf[3] === 0xe0) return 'doc'; // OLE
+  if (buf.slice(0, 5).toString('latin1') === '%PDF-') return 'pdf';
   return ext;
 }
 
@@ -267,7 +269,88 @@ async function readParagraphs(file) {
     return linesToParagraphs(doc.getBody());
   }
   if (kind === 'txt') return linesToParagraphs(decodeText(buf));
+  if (kind === 'pdf') return parsePdf(buf);
   throw new Error(`Unsupported file type: ${file}`);
+}
+
+/* ---------- .pdf ---------- */
+// pdf.js (Mozilla) reads the text of each page. A PDF has no paragraphs, only pieces of text at
+// places on the page, so lines are rebuilt from the pieces and a wider gap between two lines
+// starts a new paragraph. A PDF that holds only pictures of text (a scan) gives no text at all.
+let pdfjs = null;
+const loadPdfjs = () => (pdfjs ||= import('pdfjs-dist/legacy/build/pdf.mjs'));
+
+// A new paragraph starts after a line that ends well before the right margin (the last line of a
+// paragraph), or where the gap to the next line is clearly wider than the page's usual line gap.
+// Some PDFs (the English murlis) leave no extra gap between paragraphs, so the first rule matters.
+function linesToPdfParagraphs(lines) {
+  const kept = lines.map((l) => ({ ...l, text: l.text.replace(/\s+/g, ' ').trim() })).filter((l) => l.text);
+  if (!kept.length) return [];
+  const gaps = [];
+  for (let i = 1; i < kept.length; i++) {
+    const g = kept[i - 1].y - kept[i].y;
+    if (g >= kept[i].h * 0.5) gaps.push(g);
+  }
+  const lineGap = gaps.length ? Math.min(...gaps) : Infinity;
+  const left = Math.min(...kept.map((l) => l.left));
+  const right = Math.max(...kept.map((l) => l.right));
+  const shortEnd = right - (right - left) * 0.15;
+  const out = [];
+  let para = null;
+  for (let i = 0; i < kept.length; i++) {
+    const l = kept[i];
+    const prev = kept[i - 1];
+    const gap = prev ? prev.y - l.y : 0;
+    const startNew = !para || gap < 0 || gap > lineGap * 1.25 || prev.right < shortEnd;
+    if (startNew) {
+      para = { text: l.text };
+      out.push([para]);
+    } else {
+      para.text += ' ' + l.text;
+    }
+  }
+  return out;
+}
+
+async function parsePdf(buf) {
+  const { getDocument } = await loadPdfjs();
+  const task = getDocument({
+    data: new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength),
+    isEvalSupported: false,
+    disableFontFace: true,
+    useSystemFonts: false,
+    stopAtErrors: false,
+    verbosity: 0,
+  });
+  const doc = await task.promise;
+  const paragraphs = [];
+  try {
+    for (let n = 1; n <= doc.numPages; n++) {
+      const page = await doc.getPage(n);
+      const { items } = await page.getTextContent();
+      const lines = [];
+      let line = null;
+      for (const it of items) {
+        if (typeof it.str !== 'string') continue; // marked-content markers
+        if (it.str) {
+          const x = it.transform[4];
+          if (!line) line = { text: '', y: it.transform[5], h: Math.abs(it.transform[3]) || it.height || 10, left: x, right: x };
+          line.text += it.str;
+          line.right = Math.max(line.right, x + (it.width || 0));
+        }
+        if (it.hasEOL && line) {
+          lines.push(line);
+          line = null;
+        }
+      }
+      if (line) lines.push(line);
+      paragraphs.push(...linesToPdfParagraphs(lines));
+      page.cleanup();
+    }
+  } finally {
+    await task.destroy();
+  }
+  return paragraphs;
 }
 
 const isDocx = async (file) => {

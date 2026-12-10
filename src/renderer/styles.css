@@ -234,6 +234,7 @@ select {
 
 .footer { padding: 6px 14px; border-top: 1px solid var(--border); font-size: 12px; color: var(--text-3); min-height: 30px; }
 .footer .warn { color: var(--danger); margin-left: 10px; }
+.footer .muted { margin-left: 10px; }
 
 mark { background: var(--mark); color: inherit; border-radius: 3px; padding: 0 1px; }
 mark.cur { background: var(--mark-current); outline: 2px solid var(--accent); outline-offset: 1px; }

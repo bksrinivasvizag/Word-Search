@@ -127,6 +127,7 @@ function showStats(stats) {
   footer.textContent = '';
   if (!stats) return;
   footer.append(`${nf.format(stats.files)} files indexed`);
+  if (stats.noText) footer.append(el('span', 'muted', stats.noText === 1 ? '1 file has no text (pictures only)' : `${nf.format(stats.noText)} files have no text (pictures only)`));
   if (stats.failed) footer.append(el('span', 'warn', stats.failed === 1 ? "1 file couldn't be read" : `${nf.format(stats.failed)} files couldn't be read`));
 
   const year = $('year');
@@ -139,7 +140,7 @@ function showStats(stats) {
 }
 
 /* ---------- File types ---------- */
-// Which document types are searched: .docx, .doc, .rtf, .odt, .txt. Changing them re-reads the folder.
+// Which document types are searched: .docx, .doc, .rtf, .odt, .txt, .pdf. Changing them re-reads the folder.
 let typeInfo = { all: [], chosen: [] };
 
 function typesSummary() {
@@ -258,7 +259,7 @@ function showFolder(root) {
   $('empty').querySelector('.empty-title').textContent = root ? 'Search a word to see the files that contain it' : 'Choose a folder of documents';
   $('empty').querySelector('.muted').textContent = root
     ? 'Click a file in the list to open it here with every match highlighted.'
-    : 'Every .docx file in it and its subfolders is read once. After that, searches are instant.';
+    : 'Every document in it and its subfolders is read once. After that, searches are instant.';
   $('emptyFolderBtn').classList.toggle('hidden', !!root);
 }
 
@@ -386,15 +387,16 @@ function renderDoc() {
 
   const body = $('doc');
   body.innerHTML = d.html; // produced by mammoth from the user's own .docx; text is escaped
-  state.marks = highlight(body, state.query, state.mode);
+  state.marks = highlight(body, state.query, state.mode, d.ext === 'pdf');
+  $('wordBtn').textContent = d.ext === 'pdf' ? 'Open PDF' : 'Open in Word';
   state.cur = 0;
   showCurrent(true);
 }
 
 // Wraps every match in <mark>. A match may cross formatting (part of a word in bold),
 // so it can span several text nodes; marks[i] lists all pieces of match i.
-function highlight(container, query, mode) {
-  const regex = TextMatch.buildRegex(query, mode);
+function highlight(container, query, mode, loose = false) {
+  const regex = TextMatch.buildRegex(query, mode, loose);
   if (!regex) return [];
   const nodes = [];
   let combined = '';
@@ -468,7 +470,8 @@ function zoom(delta) {
 
 async function openInWord() {
   if (!state.doc) return;
-  const res = await track('word', 'Opening in Word…', () => murli.openInWord(state.doc.rel, state.query));
+  const pdf = state.doc.ext === 'pdf';
+  const res = await track('word', pdf ? 'Opening the PDF…' : 'Opening in Word…', () => murli.openInWord(state.doc.rel, state.query));
   if (res.error) progress.error('word', `Couldn't open the file: ${res.error}`);
   else if (res.highlighted) progress.flash('Opened in Word with the word highlighted');
   else if (state.query) progress.flash(`Opened. Press ${state.platform === 'darwin' ? '⌘F' : 'Ctrl+F'} and paste to find the word.`);

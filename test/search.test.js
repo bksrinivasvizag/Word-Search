@@ -123,3 +123,88 @@ test('indexing a folder of Word files', async () => {
   assert.strictEqual(reread, 0);
   assert.strictEqual(again.search('బాబా', { mode: 'starts' }).matches, res.matches);
 });
+
+// A small PDF written by hand: each line is placed with Td, like a PDF from a word processor.
+// lines: array of [text, gapBelowPrevious]; no lines gives a page with no text (like a scan).
+function makePdf(lines) {
+  const esc = (s) => s.replace(/[\\()]/g, '\\$&');
+  let content = 'BT /F1 12 Tf 72 720 Td 14 TL\n';
+  lines.forEach(([text, gap], i) => {
+    if (i) content += `0 -${gap} Td\n`;
+    content += `(${esc(text)}) Tj\n`;
+  });
+  content += 'ET';
+  if (!lines.length) content = '0 0 1 rg 72 600 200 100 re f';
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>',
+    `<< /Length ${Buffer.byteLength(content, 'latin1')} >>\nstream\n${content}\nendstream`,
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
+  ];
+  let pdf = '%PDF-1.4\n';
+  const offsets = objects.map((body, i) => {
+    const at = Buffer.byteLength(pdf, 'latin1');
+    pdf += `${i + 1} 0 obj\n${body}\nendobj\n`;
+    return at;
+  });
+  const xref = Buffer.byteLength(pdf, 'latin1');
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (const o of offsets) pdf += `${String(o).padStart(10, '0')} 00000 n \n`;
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return Buffer.from(pdf, 'latin1');
+}
+
+test('PDF files', async () => {
+  const { readText, readHtml } = require('../src/readers');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'murli-pdf-'));
+  fs.mkdirSync(path.join(dir, 'English'));
+  fs.mkdirSync(path.join(dir, 'Telugu'));
+  fs.mkdirSync(path.join(dir, '#recycle'));
+  fs.mkdirSync(path.join(dir, '@eaDir'));
+  fs.writeFileSync(
+    path.join(dir, 'English', 'Murli_2025-04-01.pdf'),
+    makePdf([
+      ['Essence: Sweet children, remember Baba and your sins will be cut away. This line is long', 0],
+      ['enough to reach the right margin of the page.', 14],
+      ['Question: Who is the Ocean of Knowledge? Baba.', 14],
+      ['Om shanti. Remember the Father.', 30],
+    ])
+  );
+  fs.copyFileSync(path.join(__dirname, 'fixtures', 'telugu-word.pdf'), path.join(dir, 'Telugu', 'Sakar_2025-03-15.pdf'));
+  fs.writeFileSync(path.join(dir, 'Telugu', 'Notice_2025-03-16.pdf'), makePdf([])); // pictures only
+  fs.writeFileSync(path.join(dir, '#recycle', 'Murli_2025-04-02.pdf'), makePdf([['Baba in the recycle bin', 0]]));
+  fs.writeFileSync(path.join(dir, '@eaDir', 'Murli_2025-04-03.pdf'), makePdf([['Baba in a thumbnail folder', 0]]));
+
+  // English: lines joined into paragraphs (a long line continues, a short one ends the paragraph).
+  const html = await readHtml(path.join(dir, 'English', 'Murli_2025-04-01.pdf'));
+  assert.equal(html.split('<p>').length - 1, 3, html);
+  assert.match(html, /<p>Essence: .*long enough to reach/);
+  assert.match(await readText(path.join(dir, 'English', 'Murli_2025-04-01.pdf')), /Om shanti\. Remember the Father\./);
+
+  // Telugu saved as PDF by Word: the text is there, with a stray space inside some words.
+  const te = await readText(path.join(dir, 'Telugu', 'Sakar_2025-03-15.pdf'));
+  assert.match(te, /బాబా మీకు ప్రతిరోజూ/);
+  assert.match(te, /అప్పు డు/);
+
+  const index = new FolderIndex(dir, fs.mkdtempSync(path.join(os.tmpdir(), 'murli-pdf-cache-')));
+  await index.loadCache();
+  const stats = await index.refresh();
+  assert.equal(stats.files, 3, 'the #recycle and @eaDir folders are skipped');
+  assert.equal(stats.types.pdf, 3);
+  assert.equal(stats.noText, 1);
+  assert.equal(stats.langs.te, 1);
+
+  // The stray spaces don't hide a Telugu word, in the index and in the viewer's matching.
+  const r = index.search('అప్పుడు', { mode: 'exact' });
+  assert.equal(r.files, 1);
+  assert.equal(r.results[0].rel, path.join('Telugu', 'Sakar_2025-03-15.pdf'));
+  assert.equal(index.search('వినిపిస్తున్నారు', { mode: 'exact' }).matches, 1);
+  assert.equal(index.search('స్మృతి', { mode: 'starts' }).matches, 1);
+  assert.equal(index.search('బాబా', { mode: 'starts' }).matches, 6);
+  assert.equal(index.search('baba', { mode: 'exact' }).matches, 2);
+  assert.equal(TextMatch.countMatches(TextMatch.normalize(te), TextMatch.buildRegex('అప్పుడు', 'exact', true)), 1);
+  // Only for Indian scripts: in English, "into" must not match "in to".
+  assert.equal(TextMatch.countMatches('go in to the room', TextMatch.buildRegex('into', 'exact', true)), 0);
+  assert.equal(TextMatch.countMatches(TextMatch.normalize('అప్పుడు'), TextMatch.buildRegex('అప్పుడు', 'exact', false)), 1);
+});

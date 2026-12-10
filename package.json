@@ -1,7 +1,7 @@
 {
   "name": "murli-word-search",
   "productName": "Word Search",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Search a word across a folder of Telugu, Hindi and English Word files and open each file with the word highlighted.",
   "main": "src/main.js",
   "private": true,
@@ -18,7 +18,10 @@
     "productName": "Word Search",
     "files": [
       "src/**/*",
-      "package.json"
+      "package.json",
+      "!node_modules/@napi-rs/**",
+      "!node_modules/pdfjs-dist/{build,web,types,image_decoders}/**",
+      "!node_modules/pdfjs-dist/legacy/build/*.map"
     ],
     "win": {
       "target": "nsis",
@@ -52,6 +55,7 @@
   "dependencies": {
     "jszip": "^3.10.2",
     "mammoth": "^1.13.1",
+    "pdfjs-dist": "^6.5.438",
     "word-extractor": "^1.0.4"
   },
   "devDependencies": {

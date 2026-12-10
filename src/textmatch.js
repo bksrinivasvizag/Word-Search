@@ -43,14 +43,33 @@
     return s.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
   }
 
+  // Devanagari, Bengali, Gurmukhi, Gujarati, Oriya, Tamil, Telugu, Kannada, Malayalam, Sinhala.
+  const INDIC_RE = /[ऀ-෿]/;
+
+  function looseWord(w) {
+    const chars = Array.from(w);
+    return chars
+      .map((c, i) => {
+        const gap = i > 0 && (INDIC_RE.test(c) || INDIC_RE.test(chars[i - 1])) ? '[ \\u00a0]?' : '';
+        return gap + escapeRegex(c);
+      })
+      .join('');
+  }
+
   // exact    : the whole word only            (బాబా finds బాబా, not బాబాకు)
   // starts   : the word and every form of it  (బాబా finds బాబా, బాబాకు, బాబాను; the whole form is highlighted)
   // contains : the letters anywhere, even inside other words
   // Several words in the query match as a phrase, with any spacing between them.
-  function buildRegex(query, mode) {
+  //
+  // loose (for text read from PDFs): a PDF stores letters by their place on the page, not as words.
+  // Reading Telugu or Hindi back, a space sometimes appears inside a word where the letters are
+  // shaped together (అప్పు డు for అప్పుడు). With loose, one such space is allowed between two
+  // letters when either is in an Indian script. English is unchanged: "into" never matches "in to".
+  function buildRegex(query, mode, loose = false) {
     const q = normalize(query).trim();
     if (!q) return null;
-    const body = q.split(/\s+/).map(escapeRegex).join('\\s+');
+    const word = loose ? looseWord : escapeRegex;
+    const body = q.split(/\s+/).map(word).join('\\s+');
     const before = `(?<!${WORD_CHAR})`;
     let source;
     if (mode === 'exact') source = `${before}${body}(?!${WORD_CHAR})`;

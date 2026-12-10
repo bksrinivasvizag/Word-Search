@@ -44,6 +44,9 @@ function findDate(s) {
   return null;
 }
 
+// Recycle bins and NAS system folders: their files are deleted copies or thumbnails, not documents.
+const SKIP_DIRS = new Set(['#recycle', '@eadir', '#snapshot', '$recycle.bin', 'system volume information']);
+
 async function walk(dir, types, out) {
   let entries;
   try {
@@ -52,7 +55,7 @@ async function walk(dir, types, out) {
     return;
   }
   for (const e of entries) {
-    if (e.name.startsWith('.')) continue;
+    if (e.name.startsWith('.') || SKIP_DIRS.has(e.name.toLowerCase())) continue;
     const full = path.join(dir, e.name);
     if (e.isDirectory()) await walk(full, types, out);
     else if (e.isFile() && !e.name.startsWith('~$') && types.has(extOf(e.name))) out.push(full);
@@ -186,7 +189,9 @@ class FolderIndex {
     const langs = {};
     const types = {};
     const years = new Set();
+    let noText = 0;
     for (const d of this.docs.values()) {
+      if (!d.norm.trim()) noText++; // e.g. a PDF that holds only pictures of text
       langs[d.lang] = (langs[d.lang] || 0) + 1;
       types[d.ext] = (types[d.ext] || 0) + 1;
       if (d.date) years.add(d.date.slice(0, 4));
@@ -199,18 +204,21 @@ class FolderIndex {
       chosenTypes: [...this.types],
       years: [...years].sort().reverse(),
       failed: this.failed.length,
+      noText,
     };
   }
 
   search(query, { mode = 'starts', lang = 'all', year = 'all', sort = 'date' } = {}) {
     const regex = TextMatch.buildRegex(query, mode);
     if (!regex) return { files: 0, matches: 0, results: [] };
+    const pdfRegex = TextMatch.buildRegex(query, mode, true); // see buildRegex: spaces inside PDF words
     const results = [];
     let matches = 0;
     for (const d of this.docs.values()) {
       if (lang !== 'all' && d.lang !== lang) continue;
       if (year !== 'all' && (!d.date || !d.date.startsWith(year))) continue;
-      const count = TextMatch.countMatches(d.norm, regex);
+      const re = d.ext === 'pdf' ? pdfRegex : regex;
+      const count = TextMatch.countMatches(d.norm, re);
       if (!count) continue;
       matches += count;
       results.push({
@@ -220,7 +228,7 @@ class FolderIndex {
         date: d.date,
         lang: d.lang,
         count,
-        snippet: TextMatch.snippets(d.norm, regex, 1)[0],
+        snippet: TextMatch.snippets(d.norm, re, 1)[0],
       });
     }
     const byDate = (a, b) => (b.date || '').localeCompare(a.date || '') || a.name.localeCompare(b.name);

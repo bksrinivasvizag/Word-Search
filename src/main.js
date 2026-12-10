@@ -250,14 +250,15 @@ function registerIpc() {
 
   ipcMain.handle('open-doc', async (_e, rel) => {
     const full = resolveDoc(rel);
-    const value = await readHtml(full);
+    const value = (await readHtml(full)) || '<p><em>This file has no text to show: it holds only pictures of text (for example a scan).</em></p>';
     const doc = index.get(rel);
-    return { rel, name: path.basename(rel), date: doc && doc.date, lang: doc && doc.lang, html: value, sameDate: index.sameDate(rel) };
+    return { rel, name: path.basename(rel), ext: extOf(rel), date: doc && doc.date, lang: doc && doc.lang, html: value, sameDate: index.sameDate(rel) };
   });
 
   ipcMain.handle('open-in-word', async (_e, rel, query) => {
     const full = resolveDoc(rel);
-    if (process.platform === 'win32' && (await openInWordWindows(full, query))) return { highlighted: true };
+    // A PDF opens in the PDF viewer: Word would convert it first, slowly and with a prompt.
+    if (process.platform === 'win32' && extOf(full) !== 'pdf' && (await openInWordWindows(full, query))) return { highlighted: true };
     // macOS, or Word missing: open with the default app and put the word on the clipboard for ⌘F / Ctrl+F.
     if (query) clipboard.writeText(query);
     const err = await shell.openPath(full);
