@@ -5,7 +5,7 @@ const os = require('os');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const TextMatch = require('../src/textmatch');
-const { FolderIndex, findDate, detectLanguage } = require('../src/indexer');
+const { FolderIndex, findDate, dateFromName, detectLanguage } = require('../src/indexer');
 
 const count = (text, query, mode) => TextMatch.countMatches(TextMatch.normalize(text), TextMatch.buildRegex(query, mode));
 
@@ -77,6 +77,65 @@ test('dates and languages', () => {
   assert.strictEqual(detectLanguage('మధురమైన పిల్లలూ'), 'te');
   assert.strictEqual(detectLanguage('मीठे बच्चे'), 'hi');
   assert.strictEqual(detectLanguage('Sweet children'), 'en');
+});
+
+test('dates in murli file names', () => {
+  const cases = {
+    'Old/2018/01 Jan 2018/18-01-18.docx': '2018-01-18',
+    'AV PDF/1970/01. AV-Telugu-18.01.1970.pdf': '1970-01-18',
+    'H - 1970/am700118.docx': '1970-01-18', // two-digit years from 60 are 19xx
+    'Old/1998-1999/hindi/18-01-99-Hin.pdf': '1999-01-18',
+    '2026/01 Jan 2026/AM260118.rtf': '2026-01-18',
+    'Old/2022/05 May 22/SM22059.rtf': '2022-05-09', // five digits: year, month, one-digit day
+    'Season/AM20241231.rtf': '2024-12-31',
+    'AV 2016-17/Main Points/AV MP 18012017 (HIN).pdf': '2017-01-18',
+    'AV 2012-13/AV130118 (TEL).pdf': '2013-01-18',
+    'AV 2010-11/AV 110118 telugu.pdf': '2011-01-18',
+    'Hindi PDF/2013/Jan 13/18 Jan 13.pdf': '2013-01-18',
+    'Hindi PDF/2011/june 11/30june11.pdf': '2011-06-30',
+    'Hindi PDF/2020/Aug 2020/01-Aug-20.pdf': '2020-08-01',
+    'AV 2007-08/Tel/AM TEl 18 JAN 08.pdf': '2008-01-18',
+    'AV 2006-07/hin/(6) AM 18-1-07.pdf': '2007-01-18',
+    'AV PDF Books/2017-18/05 18-01-18.pdf': '2018-01-18', // "05 18-01" is not a date, "18-01-18" is
+    'Hindi PDF/2017/05 May/09 May .pdf': '2017-05-09', // year from the folder
+    'Old/2015-16/18 Jan Hin.docx': '2016-01-18', // January of the 2015-16 season
+    'Old/2015-16/18 Oct Hin.docx': '2015-10-18',
+    'Notice/2016/Jan/18 Jan - 24 Jan  Hindi Murli Notice Board.pdf': null, // a week, not one day
+    'Hindi PDF/2010/22-28 nov 10.pdf': null,
+    'Avyakt/1969/69A.pdf': null,
+    'notes.docx': null,
+  };
+  for (const [rel, date] of Object.entries(cases)) assert.strictEqual(dateFromName(rel.split('/').join(path.sep)), date, rel);
+});
+
+test('one date in every year', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'murli-dates-'));
+  const cache = fs.mkdtempSync(path.join(os.tmpdir(), 'murli-cache-'));
+  const files = {
+    '18-01-18.txt': 'Baba said: remember me',
+    'am700118.txt': 'Avyakt Baba, 1970',
+    'AV130118 (TEL).txt': 'no word here',
+    '19-01-18.txt': 'Baba on the 19th',
+    '18-02-18.txt': 'Baba in February',
+    'notes.txt': 'Baba without a date',
+  };
+  for (const [name, text] of Object.entries(files)) fs.writeFileSync(path.join(dir, name), text);
+  const index = new FolderIndex(dir, cache);
+  await index.refresh();
+
+  // A word in the 18 January files of every year.
+  const jan18 = index.search('Baba', { mode: 'exact', day: '18', month: '1' });
+  assert.deepStrictEqual(jan18.results.map((r) => r.date), ['2018-01-18', '1970-01-18']);
+  // No word: every 18 January file is listed, with or without the word.
+  const all = index.search('', { day: '18', month: '1' });
+  assert.deepStrictEqual(all.results.map((r) => r.name), ['18-01-18.txt', 'AV130118 (TEL).txt', 'am700118.txt']);
+  assert.strictEqual(all.matches, 0);
+  // Day alone, month alone, and with a year.
+  assert.strictEqual(index.search('', { day: '18' }).files, 4);
+  assert.strictEqual(index.search('Baba', { month: '2' }).files, 1);
+  assert.strictEqual(index.search('Baba', { day: '18', month: '1', year: '1970' }).files, 1);
+  // No word and no date: nothing.
+  assert.strictEqual(index.search('', {}).files, 0);
 });
 
 test('indexing a folder of Word files', async () => {

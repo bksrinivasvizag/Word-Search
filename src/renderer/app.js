@@ -4,6 +4,7 @@
 const $ = (id) => document.getElementById(id);
 const LANG_NAMES = { te: 'Telugu', hi: 'Hindi', en: 'English', other: 'Other' };
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const PAGE = 300;
 const nf = new Intl.NumberFormat('en-IN');
 
@@ -266,7 +267,7 @@ function showFolder(root) {
 murli.onFolder(({ root }) => showFolder(root));
 murli.onIndexReady((stats) => {
   showStats(stats);
-  if (state.query) runSearch();
+  if (state.query || dateChosen()) runSearch();
   progress.flash(`${nf.format(stats.files)} files ready`);
 });
 
@@ -276,6 +277,34 @@ async function pickFolder() {
   } catch (e) {
     progress.error('index', `Couldn't open the folder: ${e.message || e}`);
   }
+}
+
+/* ---------- Date: one day and month in every year ---------- */
+// "18 January" lists or searches the 18 January files of all years; the year box narrows it to one year.
+function fillDateBoxes() {
+  for (let d = 1; d <= 31; d++) $('day').append(new Option(String(d), String(d)));
+  MONTH_NAMES.forEach((name, i) => $('month').append(new Option(name, String(i + 1))));
+}
+
+const dateChosen = () => $('day').value !== 'all' || $('month').value !== 'all';
+
+function dateText() {
+  const day = $('day').value;
+  const month = $('month').value;
+  const year = $('year').value;
+  const dm = [day === 'all' ? 'every day of' : day, month === 'all' ? 'every month' : MONTH_NAMES[+month - 1]].join(' ');
+  return year === 'all' ? `${dm}, all years` : `${dm} ${year}`;
+}
+
+function showDateFilter() {
+  $('dateFilter').classList.toggle('on', dateChosen());
+  $('clearDate').classList.toggle('hidden', !dateChosen());
+}
+
+function setDate(day, month) {
+  $('day').value = day;
+  $('month').value = month;
+  runSearch();
 }
 
 /* ---------- Search ---------- */
@@ -291,20 +320,23 @@ async function runSearch() {
   const query = $('query').value.trim();
   state.query = query;
   const seq = ++state.searchSeq;
-  if (!query) {
+  showDateFilter();
+  if (!query && !dateChosen()) {
     state.results = [];
     renderResults();
     if (state.doc) renderDoc();
     return;
   }
-  const opts = { mode: state.mode, lang: $('lang').value, year: $('year').value, sort: $('sort').value };
-  const res = await track('search', 'Searching…', () => murli.search(query, opts));
+  const opts = { mode: state.mode, lang: $('lang').value, year: $('year').value, day: $('day').value, month: $('month').value, sort: $('sort').value };
+  const res = await track('search', query ? 'Searching…' : 'Listing files…', () => murli.search(query, opts));
   if (seq !== state.searchSeq) return;
   state.results = res.results;
   state.totalMatches = res.matches;
   renderResults();
   if (state.doc) renderDoc();
 }
+
+const fileCount = (n) => (n === 1 ? '1 file' : `${nf.format(n)} files`);
 
 function renderResults() {
   const list = $('results');
@@ -313,7 +345,9 @@ function renderResults() {
   const summary = $('summary');
   summary.textContent = '';
   if (state.query) {
-    summary.append(el('b', null, `${nf.format(state.results.length)} files`), ` · ${nf.format(state.totalMatches || 0)} matches`);
+    summary.append(el('b', null, fileCount(state.results.length)), ` · ${nf.format(state.totalMatches || 0)} matches`);
+  } else if (dateChosen()) {
+    summary.append(el('b', null, fileCount(state.results.length)), ` · ${dateText()}`);
   }
   appendResults();
 }
@@ -341,7 +375,9 @@ function resultItem(r) {
   const head = el('div', 'r-head');
   const mixed = state.stats && Object.keys(state.stats.types || {}).length > 1;
   const meta = [LANG_NAMES[r.lang], mixed ? r.ext.toUpperCase() : ''].filter(Boolean).join(' · ');
-  head.append(el('span', 'r-date', r.date ? fmtDate(r.date) : r.name), el('span', 'r-count', String(r.count)), el('span', 'r-lang', meta));
+  head.append(el('span', 'r-date', r.date ? fmtDate(r.date) : r.name));
+  if (state.query) head.append(el('span', 'r-count', String(r.count)));
+  head.append(el('span', 'r-lang', meta));
   li.append(head);
   if (r.date) li.append(el('div', 'r-name', r.rel));
   if (r.snippet) {
@@ -384,6 +420,13 @@ function renderDoc() {
     b.addEventListener('click', () => openDoc(s.rel));
     same.append(b);
   }
+
+  // "18 Jan, every year": the files of this day and month in all years.
+  const every = $('everyYearBtn');
+  const [, m, day] = (d.date || '').split('-');
+  const applied = d.date && $('day').value === String(+day) && $('month').value === String(+m) && $('year').value === 'all';
+  every.classList.toggle('hidden', !d.date || applied);
+  if (d.date) every.textContent = `${+day} ${MONTHS[+m - 1]}, every year`;
 
   const body = $('doc');
   body.innerHTML = d.html; // produced by mammoth from the user's own .docx; text is escaped
@@ -598,7 +641,13 @@ function setMode(mode) {
   localStorage.setItem('mode', mode);
   runSearch();
 }
-for (const id of ['lang', 'year', 'sort']) $(id).addEventListener('change', runSearch);
+for (const id of ['lang', 'year', 'day', 'month', 'sort']) $(id).addEventListener('change', runSearch);
+$('clearDate').addEventListener('click', () => setDate('all', 'all'));
+$('everyYearBtn').addEventListener('click', () => {
+  const [, m, d] = state.doc.date.split('-');
+  $('year').value = 'all';
+  setDate(String(+d), String(+m));
+});
 $('prevBtn').addEventListener('click', () => step(-1));
 $('nextBtn').addEventListener('click', () => step(1));
 $('smallerBtn').addEventListener('click', () => zoom(-2));
@@ -621,6 +670,7 @@ document.addEventListener('keydown', (e) => {
 
 (async () => {
   zoom(0);
+  fillDateBoxes();
   const saved = localStorage.getItem('mode');
   if (saved && TextMatch.MODES.includes(saved)) {
     state.mode = saved;
@@ -637,7 +687,9 @@ document.addEventListener('keydown', (e) => {
 })();
 
 // Used by the automated check (MURLI_AUTOTEST): search, open the first result, report.
-window.__autotest = async (query, mode) => {
+window.__autotest = async (query, mode, { day = 'all', month = 'all' } = {}) => {
+  $('day').value = String(day);
+  $('month').value = String(month);
   setMode(mode);
   $('query').value = query;
   await runSearch();

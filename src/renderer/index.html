@@ -43,6 +43,12 @@
           </select>
           <select id="year" aria-label="Year"><option value="all">All years</option></select>
         </div>
+        <div id="dateFilter" class="filters date-filter" title="Only files of this date, in every year (or in the year chosen above)">
+          <span class="date-label">Date</span>
+          <select id="day" aria-label="Day of the month"><option value="all">Any day</option></select>
+          <select id="month" aria-label="Month"><option value="all">Any month</option></select>
+          <button id="clearDate" class="icon-btn hidden" title="Any date" aria-label="Clear the date">&#x00d7;</button>
+        </div>
       </div>
       <div class="summary">
         <span id="summary"></span>
@@ -74,6 +80,7 @@
       <div id="docActions" class="doc-actions hidden">
         <button id="wordBtn" class="primary">Open in Word</button>
         <span id="sameDate"></span>
+        <button id="everyYearBtn" class="hidden" title="List this date's files from every year"></button>
         <button id="copyBtn">Copy paragraph</button>
       </div>
       <article id="doc" class="doc" tabindex="-1"></article>

@@ -2,12 +2,12 @@
 
 A desktop app for Windows and macOS. You choose a folder of murli documents (Telugu, Hindi, English, all Unicode) and type or paste a word. The left block lists every file that contains it, with the date, the number of matches and a preview line. Clicking a file opens it in the right block, with every match highlighted.
 
-## Download Word Search 0.5.0
+## Download Word Search 0.6.0
 
 | Computer | Download |
 |---|---|
-| **Windows** | [Word-Search-Setup-0.5.0.exe](https://github.com/bksrinivasvizag/Word-Search/releases/download/v0.5.0/Word-Search-Setup-0.5.0.exe) |
-| **Mac with Apple chip** (M1 and newer) | [Word-Search-0.5.0-arm64.dmg](https://github.com/bksrinivasvizag/Word-Search/releases/download/v0.5.0/Word-Search-0.5.0-arm64.dmg) |
+| **Windows** | [Word-Search-Setup-0.6.0.exe](https://github.com/bksrinivasvizag/Word-Search/releases/download/v0.6.0/Word-Search-Setup-0.6.0.exe) |
+| **Mac with Apple chip** (M1 and newer) | [Word-Search-0.6.0-arm64.dmg](https://github.com/bksrinivasvizag/Word-Search/releases/download/v0.6.0/Word-Search-0.6.0-arm64.dmg) |
 
 - **Windows:** run the Setup file. If "Windows protected your PC" appears, click *More info → Run anyway* (the installer isn't code-signed).
 - **Mac:** open the .dmg and drag Word Search to Applications. The first time, macOS may say it can't check the app: open *System Settings → Privacy & Security* and click *Open Anyway* (once). If it says the app is damaged, run `xattr -cr "/Applications/Word Search.app"` in Terminal.
@@ -43,12 +43,15 @@ To try the app without your own files, run `npm run samples`. It writes a few ma
 - Hidden joiner characters (ZWJ/ZWNJ) and composed or decomposed vowel signs don't stop a match.
 - A word split across formatting in Word (part bold, part normal) is still found and highlighted.
 - Filters: language (detected from the script) and year (read from the file name, or the first lines of the murli). Sort by newest first or by most matches.
+- **Date** (day and month): searches only the files of that date in every year. Choose 18 and January to search the 18 January murlis of all years; leave the word empty to list them all. Day alone (the 18th of every month), month alone (every January), or with a year also work. **×** goes back to any date.
+- The date is read from the file name in the usual murli styles: `18-01-18`, `18.01.1970`, `18 Jan 13`, `30june11`, `AM260118`, `SM22059`, `AV MP 18012017`. A name with only a day and a month (`09 May.pdf`) takes the year from its folder. A week or a span (`18 Jan - 24 Jan Notice Board`) has no single date. Without a date in the name, the first lines of the murli are used.
 
 ## In the document block
 
 - **‹ ›** (or F3 / Shift+F3) moves between matches. **A− / A+** changes the text size.
 - **Open in Word**: on Windows, opens the file read-only in Word with every occurrence highlighted, using Word's temporary highlight, which isn't saved. On macOS, opens the file and copies the word, so ⌘F and paste finds it.
 - **Same date** buttons open the murli of the same date in the other languages, when the folder has one.
+- **18 Jan, every year** sets the date to this murli's day and month, so the list shows the same date in all years.
 - **Copy paragraph** copies the paragraph with the current match (or the selected text), followed by its date and file name.
 - Select a word in the document to search for it.
 - From any program: copy a word (Ctrl+C), then press **Ctrl+Shift+F** (⌘⇧F on Mac) to search it here.

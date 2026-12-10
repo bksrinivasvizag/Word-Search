@@ -301,7 +301,7 @@ async function runAutotest() {
   for (const f of [...(AUTOTEST.recent || [])].reverse()) rememberFolder(f);
   rememberFolder(folder);
   await openFolder(folder);
-  const result = await win.webContents.executeJavaScript(`window.__autotest(${JSON.stringify(query)}, ${JSON.stringify(mode)})`);
+  const result = await win.webContents.executeJavaScript(`window.__autotest(${JSON.stringify(query)}, ${JSON.stringify(mode)}, ${JSON.stringify({ day: AUTOTEST.day, month: AUTOTEST.month })})`);
   console.log(`AUTOTEST ${JSON.stringify(result)}`);
   const dom = await win.webContents.executeJavaScript(
     `({ textMatch: typeof TextMatch, doc: document.getElementById('docName').textContent, marks: document.querySelectorAll('#doc mark').length, current: [...document.querySelectorAll('#doc mark.cur')].map((m) => m.textContent).join('|'), rows: document.querySelectorAll('#results li').length })`

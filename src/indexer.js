@@ -32,16 +32,65 @@ function validDate(y, m, d) {
   return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
 }
 
-// Finds a date in a file name or the first lines of a murli: 2025-03-15, 15-03-2025, 15.03.25 ...
-function findDate(s) {
-  if (!s) return null;
-  let m = s.match(/(?<!\d)(\d{4})[-_. ](\d{1,2})[-_. ](\d{1,2})(?!\d)/);
-  if (m) return validDate(+m[1], +m[2], +m[3]);
-  m = s.match(/(?<!\d)(\d{1,2})[-_. /](\d{1,2})[-_. /](\d{4})(?!\d)/);
-  if (m) return validDate(+m[3], +m[2], +m[1]);
-  m = s.match(/(?<!\d)(\d{1,2})[-_. /](\d{1,2})[-_. /](\d{2})(?!\d)/);
-  if (m) return validDate(2000 + +m[3], +m[2], +m[1]);
+// Two-digit years: 69 is 1969 (the Avyakt murlis start in 1969), 25 is 2025.
+const fullYear = (y) => (y.length === 4 ? +y : +y + (+y >= 60 ? 1900 : 2000));
+
+const MONTH = '(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)(?![a-z])';
+const monthNo = (name) => ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'].indexOf(name.slice(0, 3).toLowerCase()) + 1;
+
+// Each rule turns a match into [year, month, day]; the first match that is a real date wins.
+const DATE_RULES = [
+  [/(?<!\d)(\d{4})[-_. ](\d{1,2})[-_. ](\d{1,2})(?!\d)/g, (m) => [+m[1], +m[2], +m[3]]], // 2025-03-15
+  [/(?<!\d)(\d{1,2})[-_. /](\d{1,2})[-_. /](\d{4})(?!\d)/g, (m) => [+m[3], +m[2], +m[1]]], // 15-03-2025, 15.03.2025
+  [/(?<!\d)(\d{1,2})[-_. /](\d{1,2})[-_. /](\d{2})(?!\d)/g, (m) => [fullYear(m[3]), +m[2], +m[1]]], // 15-03-25
+  // 15 Mar 2025, 15 March 25, 15-Mar-25, 15mar25. A year followed by a month is the end of a range, not a year.
+  [new RegExp(`(?<!\\d)(\\d{1,2})(?:st|nd|rd|th)?[-_. ]*${MONTH}\\.?[-_., ]*(\\d{4}|\\d{2})(?!\\d)(?![-_. ]*${MONTH})`, 'gi'), (m) => [fullYear(m[3]), monthNo(m[2]), +m[1]]],
+  [new RegExp(`${MONTH}\\.?[-_. ]*(\\d{1,2})(?:st|nd|rd|th)?,?[-_. ]+(\\d{4})(?!\\d)`, 'gi'), (m) => [+m[3], monthNo(m[1]), +m[2]]], // Jan 18, 2008
+];
+
+function firstDate(s, rules) {
+  for (const [re, parts] of rules) {
+    re.lastIndex = 0;
+    let m;
+    while ((m = re.exec(s))) {
+      const date = validDate(...parts(m));
+      if (date) return date;
+      re.lastIndex = m.index + 1; // "05 18-01-18": after "05 18-01" fails, try "18-01-18"
+    }
+  }
   return null;
+}
+
+// Finds a date in a file name or the first lines of a murli: 2025-03-15, 15-03-2025, 15.03.25, 15 Mar 25 ...
+function findDate(s) {
+  return s ? firstDate(s, DATE_RULES) : null;
+}
+
+// Rules for file names only: the short codes many murli files are named with.
+const NAME_RULES = [
+  [/(?<!\d)(\d{4})(\d{2})(\d{2})(?!\d)/g, (m) => [+m[1], +m[2], +m[3]]], // AM20241231
+  [/(?<!\d)(\d{2})(\d{2})(\d{4})(?!\d)/g, (m) => [+m[3], +m[2], +m[1]]], // AV MP 18012017
+  [/(?<![a-z])[a-z]{2,4}[_ ]?(\d{2})(\d{2})(\d{2})(?!\d)/gi, (m) => [fullYear(m[1]), +m[2], +m[3]]], // AM260118, AV 110118
+  [/(?<![a-z])[a-z]{2,4}[_ ]?(\d{2})(\d{2})(\d)(?!\d)/gi, (m) => [fullYear(m[1]), +m[2], +m[3]]], // SM22059 = 9 May 2022
+];
+// A week or other span ("18 Jan - 24 Jan", "22-28 nov 10") has no single date.
+const RANGE_RE = new RegExp(`(?<!\\d)\\d{1,2}[-_. ]*(?:${MONTH}\\.?[-_. ]*(?:-|to)?|-|to)[-_. ]*\\d{1,2}[-_. ]*${MONTH}`, 'i');
+const DAY_MONTH_RE = new RegExp(`(?<!\\d)(\\d{1,2})[-_. ]*${MONTH}`, 'i');
+
+// The date of a murli from its file name; rel (the path in the folder) gives the year when the
+// name has only a day and a month ("2017/05 May/09 May.pdf").
+function dateFromName(rel) {
+  const name = path.basename(rel).replace(/\.[^.]+$/, '');
+  if (RANGE_RE.test(name)) return null;
+  const date = findDate(name) || firstDate(name, NAME_RULES);
+  if (date) return date;
+  const dm = name.match(DAY_MONTH_RE);
+  // The nearest folder's year. In a season folder ("2015-16", "1999-2000") January to June are in the later year.
+  const years = [...path.dirname(rel).matchAll(/(?<!\d)(19[3-9]\d|20\d\d)(?:[- ]+(\d{4}|\d{2}))?(?!\d)/g)];
+  if (!dm || !years.length) return null;
+  const [, first, second] = years[years.length - 1];
+  const month = monthNo(dm[2]);
+  return validDate(second && month <= 6 ? +first + 1 : +first, month, +dm[1]);
 }
 
 // Recycle bins and NAS system folders: their files are deleted copies or thumbnails, not documents.
@@ -92,7 +141,7 @@ class FolderIndex {
       size,
       norm: TextMatch.normalize(text),
       lang: detectLanguage(text),
-      date: findDate(name) || findDate(rel) || findDate(text.slice(0, 400)),
+      date: dateFromName(rel) || findDate(text.slice(0, 400)),
     };
   }
 
@@ -208,18 +257,26 @@ class FolderIndex {
     };
   }
 
-  search(query, { mode = 'starts', lang = 'all', year = 'all', sort = 'date' } = {}) {
+  // day and month ('1'..'31', '1'..'12' or 'all') pick a date of every year: day 18 and month 1 are
+  // the 18 January files of all years. With no word, the files of the chosen date are listed.
+  search(query, { mode = 'starts', lang = 'all', year = 'all', month = 'all', day = 'all', sort = 'date' } = {}) {
     const regex = TextMatch.buildRegex(query, mode);
-    if (!regex) return { files: 0, matches: 0, results: [] };
-    const pdfRegex = TextMatch.buildRegex(query, mode, true); // see buildRegex: spaces inside PDF words
+    const byDateOnly = !regex && (month !== 'all' || day !== 'all');
+    if (!regex && !byDateOnly) return { files: 0, matches: 0, results: [] };
+    const pdfRegex = regex && TextMatch.buildRegex(query, mode, true); // see buildRegex: spaces inside PDF words
+    const mm = month === 'all' ? null : String(month).padStart(2, '0');
+    const dd = day === 'all' ? null : String(day).padStart(2, '0');
     const results = [];
     let matches = 0;
     for (const d of this.docs.values()) {
       if (lang !== 'all' && d.lang !== lang) continue;
       if (year !== 'all' && (!d.date || !d.date.startsWith(year))) continue;
+      if ((mm || dd) && !d.date) continue;
+      if (mm && d.date.slice(5, 7) !== mm) continue;
+      if (dd && d.date.slice(8, 10) !== dd) continue;
       const re = d.ext === 'pdf' ? pdfRegex : regex;
-      const count = TextMatch.countMatches(d.norm, re);
-      if (!count) continue;
+      const count = re ? TextMatch.countMatches(d.norm, re) : 0;
+      if (re && !count) continue;
       matches += count;
       results.push({
         rel: d.rel,
@@ -228,7 +285,7 @@ class FolderIndex {
         date: d.date,
         lang: d.lang,
         count,
-        snippet: TextMatch.snippets(d.norm, re, 1)[0],
+        snippet: re ? TextMatch.snippets(d.norm, re, 1)[0] : null,
       });
     }
     const byDate = (a, b) => (b.date || '').localeCompare(a.date || '') || a.name.localeCompare(b.name);
@@ -252,4 +309,4 @@ class FolderIndex {
   }
 }
 
-module.exports = { FolderIndex, findDate, detectLanguage };
+module.exports = { FolderIndex, findDate, dateFromName, detectLanguage };
