@@ -1,10 +1,10 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, clipboard, globalShortcut, Menu } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, clipboard, globalShortcut, Menu, nativeTheme } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const { execFile } = require('child_process');
-const mammoth = require('mammoth');
 const { FolderIndex } = require('./indexer');
+const { TYPES, ALL_TYPES, extOf, readHtml } = require('./readers');
 
 // MURLI_AUTOTEST runs the app against a folder, searches, opens the first result,
 // saves a screenshot and quits. Used to check the app without clicking through it.
@@ -34,6 +34,13 @@ function writeSettings(patch) {
   fs.writeFileSync(settingsPath(), JSON.stringify(next, null, 2));
 }
 
+// The file types to search; all document types unless the user unticked some.
+function chosenTypes() {
+  const saved = readSettings().types;
+  const valid = Array.isArray(saved) ? saved.filter((t) => ALL_TYPES.includes(t)) : [];
+  return valid.length ? valid : ALL_TYPES;
+}
+
 function send(channel, payload) {
   if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
 }
@@ -51,23 +58,49 @@ async function reindex() {
   return stats;
 }
 
-function watchFolder(root) {
-  if (watcher) watcher.close();
+const POLL_MINUTES = 10;
+let pollTimer = null;
+
+function stopWatching() {
+  if (watcher) {
+    watcher.removeAllListeners();
+    try {
+      watcher.close();
+    } catch {
+      // already closed
+    }
+  }
   watcher = null;
+  clearInterval(pollTimer);
+  pollTimer = null;
+}
+
+// Where live watching isn't possible (network shares such as \\NAS\..., or when Windows stops
+// the watch), check the folder for new or changed files every few minutes instead.
+function pollFolder() {
+  stopWatching();
+  pollTimer = setInterval(() => reindex().catch(() => {}), POLL_MINUTES * 60 * 1000);
+}
+
+function watchFolder(root) {
+  stopWatching();
+  const isNetwork = root.startsWith('\\\\') || root.startsWith('//');
+  if (isNetwork) return pollFolder();
   try {
-    // Recursive watching works on Windows and macOS. New or changed files are picked up automatically.
+    // Recursive watching works on local drives on Windows and macOS: new or changed files are picked up at once.
     watcher = fs.watch(root, { recursive: true }, (_event, file) => {
-      if (!file || !/\.docx?$/i.test(file) || path.basename(file).startsWith('~$')) return;
+      if (!file || !index || !index.types.has(extOf(file)) || path.basename(file).startsWith('~$')) return;
       clearTimeout(watchTimer);
       watchTimer = setTimeout(() => reindex().catch(() => {}), 2500);
     });
+    watcher.on('error', pollFolder);
   } catch {
-    // Watching is a convenience; the Refresh action still works without it.
+    pollFolder();
   }
 }
 
 async function openFolder(root) {
-  index = new FolderIndex(root, path.join(app.getPath('userData'), 'cache'));
+  index = new FolderIndex(root, path.join(app.getPath('userData'), 'cache'), chosenTypes());
   send('folder', { root });
   progress('index', 0, 0);
   await index.loadCache();
@@ -113,15 +146,42 @@ $app.Activate()
 }
 
 function registerIpc() {
+  ipcMain.handle('get-types', () => ({ all: TYPES, chosen: chosenTypes() }));
+
+  ipcMain.handle('set-types', async (_e, types) => {
+    const valid = (Array.isArray(types) ? types : []).filter((t) => ALL_TYPES.includes(t));
+    if (!valid.length) return null;
+    writeSettings({ types: valid });
+    if (!index) return null;
+    index.setTypes(valid);
+    return reindex();
+  });
+
+  // Light or dark theme. Setting it on nativeTheme also switches the title bar and the folder dialog.
+  ipcMain.handle('set-theme', (_e, theme) => {
+    if (theme !== 'light' && theme !== 'dark') return null;
+    nativeTheme.themeSource = theme;
+    writeSettings({ theme });
+    if (win) win.setBackgroundColor(theme === 'dark' ? '#1c1c1b' : '#ffffff');
+    return theme;
+  });
+
   ipcMain.handle('get-state', () => ({
     root: index ? index.root : null,
     stats: index ? index.stats() : null,
     hotkey: HOTKEY.replace('CommandOrControl', process.platform === 'darwin' ? 'Cmd' : 'Ctrl'),
     platform: process.platform,
+    theme: nativeTheme.shouldUseDarkColors ? 'dark' : 'light',
   }));
 
   ipcMain.handle('pick-folder', async () => {
-    const res = await dialog.showOpenDialog(win, { properties: ['openDirectory'] });
+    // Start the dialog in the folder used last time (it may be a network share), not in Downloads.
+    const last = (index && index.root) || readSettings().folder;
+    const res = await dialog.showOpenDialog(win, {
+      title: 'Choose the murli folder',
+      properties: ['openDirectory'],
+      ...(last ? { defaultPath: last } : {}),
+    });
     if (res.canceled || !res.filePaths[0]) return null;
     writeSettings({ folder: res.filePaths[0] });
     return openFolder(res.filePaths[0]);
@@ -133,7 +193,7 @@ function registerIpc() {
 
   ipcMain.handle('open-doc', async (_e, rel) => {
     const full = resolveDoc(rel);
-    const { value } = await mammoth.convertToHtml({ path: full });
+    const value = await readHtml(full);
     const doc = index.get(rel);
     return { rel, name: path.basename(rel), date: doc && doc.date, lang: doc && doc.lang, html: value, sameDate: index.sameDate(rel) };
   });
@@ -160,7 +220,7 @@ function createWindow() {
     minWidth: 900,
     minHeight: 560,
     title: 'Murli Search',
-    backgroundColor: '#ffffff',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#1c1c1b' : '#ffffff',
     show: !AUTOTEST,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -186,6 +246,7 @@ async function runAutotest() {
     `({ textMatch: typeof TextMatch, doc: document.getElementById('docName').textContent, marks: document.querySelectorAll('#doc mark').length, current: [...document.querySelectorAll('#doc mark.cur')].map((m) => m.textContent).join('|'), rows: document.querySelectorAll('#results li').length })`
   );
   console.log(`AUTOTEST-DOM ${JSON.stringify(dom)}`);
+  if (AUTOTEST.js) await win.webContents.executeJavaScript(AUTOTEST.js); // e.g. open a menu before the screenshot
   await new Promise((r) => setTimeout(r, 300));
   const image = await win.webContents.capturePage();
   fs.writeFileSync(out, image.toPNG());
@@ -193,6 +254,8 @@ async function runAutotest() {
 }
 
 app.whenReady().then(async () => {
+  const { theme } = readSettings();
+  if (theme === 'light' || theme === 'dark') nativeTheme.themeSource = theme; // otherwise follow Windows / macOS
   Menu.setApplicationMenu(
     process.platform === 'darwin' ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }]) : null
   );
@@ -219,5 +282,14 @@ app.whenReady().then(async () => {
   });
 });
 
-app.on('will-quit', () => globalShortcut.unregisterAll());
+app.on('will-quit', () => {
+  globalShortcut.unregisterAll();
+  stopWatching();
+});
+
+// An unexpected error shows in the window's progress bar instead of a pop-up, and the app keeps running.
+process.on('uncaughtException', (err) => {
+  console.error(err);
+  send('app-error', String((err && err.message) || err));
+});
 app.on('window-all-closed', () => app.quit());

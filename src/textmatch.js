@@ -9,7 +9,7 @@
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.TextMatch = api;
 })(typeof self !== 'undefined' ? self : this, function () {
-  const IGNORABLE_RE = /[­​-‍⁠﻿]/g;
+  const IGNORABLE_RE = /[\u00ad\u200b-\u200d\u2060\ufeff]/g;
   const IGNORABLE = new Set([0x00ad, 0x200b, 0x200c, 0x200d, 0x2060, 0xfeff]);
 
   // A "word character" in any script: letters, vowel signs / virama (marks) and digits.

@@ -25,9 +25,9 @@ test('a vowel sign is part of the word, not a word break', () => {
 });
 
 test('invisible joiners and composed/decomposed vowel signs still match', () => {
-  assert.strictEqual(count('బా‌బా వచ్చారు', 'బాబా', 'exact'), 1);
-  assert.strictEqual(count('మంచి వైపు', 'వైపు', 'exact'), 1);
-  assert.strictEqual(count('మంచి వైపు', 'వైపు', 'exact'), 1);
+  assert.strictEqual(count('బా\u200cబా వచ్చారు', 'బాబా', 'exact'), 1);
+  assert.strictEqual(count('మంచి వ\u0c46\u0c56పు', 'వైపు', 'exact'), 1);
+  assert.strictEqual(count('మంచి వైపు', 'వ\u0c46\u0c56పు', 'exact'), 1);
 });
 
 test('Hindi and English', () => {
@@ -44,7 +44,7 @@ test('phrases and regex characters in the query', () => {
 });
 
 test('the viewer map points back to the original text', () => {
-  const original = 'x బా‌బా y';
+  const original = 'x బా\u200cబా y';
   const { text, map } = TextMatch.normalizeWithMap(original);
   assert.strictEqual(text, TextMatch.normalize(original));
   const regex = TextMatch.buildRegex('బాబా', 'exact');
@@ -52,7 +52,21 @@ test('the viewer map points back to the original text', () => {
   TextMatch.forEachMatch(text, regex, (s, e) => {
     range = [map[s], map[e - 1] + 1];
   });
-  assert.strictEqual(original.slice(range[0], range[1]), 'బా‌బా');
+  assert.strictEqual(original.slice(range[0], range[1]), 'బా\u200cబా');
+});
+
+test('RTF written by Word: \\uN escapes, skipped fallbacks, font table and joiners', () => {
+  const { parseRtf } = require('../src/readers');
+  const rtf = Buffer.from(
+    '{\\rtf1\\ansi\\ansicpg1252\\uc1{\\fonttbl{\\f0 Nirmala UI;}}{\\*\\rsidtbl \\rsid1}' +
+      '\\u3116\\\'3f\\u3134\\\'3f\\zwnj \\u3116\\\'3f\\u3134\\\'3f {\\b x}\\par caf\\\'e9\\par}',
+    'latin1'
+  );
+  const paras = parseRtf(rtf);
+  assert.strictEqual(paras.length, 2);
+  assert.strictEqual(paras[0].map((r) => r.text).join(''), 'బా\u200cబా x');
+  assert.ok(paras[0].some((r) => r.b && r.text === 'x'));
+  assert.strictEqual(paras[1][0].text, 'café');
 });
 
 test('dates and languages', () => {
@@ -72,20 +86,32 @@ test('indexing a folder of Word files', async () => {
 
   const index = new FolderIndex(dir, cache);
   const stats = await index.refresh();
-  assert.strictEqual(stats.files, 6); // lock file skipped
-  assert.strictEqual(stats.oldDocFiles, 1);
-  assert.deepStrictEqual(stats.langs, { te: 4, hi: 1, en: 1 });
+  assert.strictEqual(stats.files, 10); // lock file skipped
+  assert.deepStrictEqual(stats.langs, { te: 6, hi: 2, en: 2 });
+  assert.deepStrictEqual(stats.types, { docx: 6, rtf: 1, doc: 1, txt: 1, odt: 1 });
 
   const res = index.search('బాబా', { mode: 'starts' });
-  assert.strictEqual(res.files, 4);
+  assert.strictEqual(res.files, 6);
   const first = res.results[0];
   assert.strictEqual(first.date, '2025-03-15'); // newest first
-  // బాబా, బాబాను, బా|బా (split by bold), బాబాతో, బా‌బా (joiner), బాబాను
+  // బాబా, బాబాను, బా|బా (split by bold), బాబాతో, బా\u200cబా (joiner), బాబాను
   assert.strictEqual(first.count, 6);
   assert.strictEqual(index.sameDate(first.rel).length, 2);
 
   assert.strictEqual(index.search('బాబా', { mode: 'starts', lang: 'te', year: '2024' }).files, 2);
-  assert.strictEqual(index.search('बाबा', { mode: 'exact' }).matches, 2);
+  assert.strictEqual(index.search('बाबा', { mode: 'exact' }).matches, 3);
+  // RTF (bold run), RTF saved as .doc, UTF-8 .txt and .odt with XML escapes are all read.
+  assert.strictEqual(index.search('బాబా', { mode: 'exact', year: '2025' }).results.find((r) => r.ext === 'rtf').count, 1);
+  assert.strictEqual(index.search('బాబాకు', { mode: 'exact' }).results[0].ext, 'doc');
+  assert.strictEqual(index.search('peaceful <always>', { mode: 'contains' }).results[0].ext, 'odt');
+
+  // Only the chosen file types are searched.
+  index.setTypes(['docx']);
+  const docxOnly = await index.refresh();
+  assert.strictEqual(docxOnly.files, 6);
+  assert.deepStrictEqual(docxOnly.types, { docx: 6 });
+  index.setTypes(['docx', 'doc', 'rtf', 'odt', 'txt']);
+  await index.refresh();
 
   // A second start reads nothing again: everything comes from the cache.
   const again = new FolderIndex(dir, cache);

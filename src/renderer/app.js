@@ -127,10 +127,6 @@ function showStats(stats) {
   footer.textContent = '';
   if (!stats) return;
   footer.append(`${nf.format(stats.files)} files indexed`);
-  if (stats.oldDocFiles) {
-    const n = stats.oldDocFiles;
-    footer.append(el('span', 'warn', n === 1 ? '1 old .doc file needs converting to .docx' : `${nf.format(n)} old .doc files need converting to .docx`));
-  }
   if (stats.failed) footer.append(el('span', 'warn', stats.failed === 1 ? "1 file couldn't be read" : `${nf.format(stats.failed)} files couldn't be read`));
 
   const year = $('year');
@@ -139,6 +135,57 @@ function showStats(stats) {
   year.append(new Option('All years', 'all'));
   for (const y of stats.years) year.append(new Option(y, y));
   year.value = [...year.options].some((o) => o.value === keep) ? keep : 'all';
+  renderTypes();
+}
+
+/* ---------- File types ---------- */
+// Which document types are searched: .docx, .doc, .rtf, .odt, .txt. Changing them re-reads the folder.
+let typeInfo = { all: [], chosen: [] };
+
+function typesSummary() {
+  const { all, chosen } = typeInfo;
+  if (!all.length || chosen.length === all.length) return 'All file types';
+  return chosen.map((t) => `.${t}`).join(', ');
+}
+
+function renderTypes() {
+  $('typesBtn').textContent = typesSummary();
+  const panel = $('typesPanel');
+  panel.textContent = '';
+  const counts = (state.stats && state.stats.types) || {};
+  for (const t of typeInfo.all) {
+    const label = el('label');
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.value = t.ext;
+    box.checked = typeInfo.chosen.includes(t.ext);
+    box.addEventListener('change', () => changeTypes(box));
+    label.append(box, el('span', null, t.label));
+    if (box.checked && state.root) label.append(el('span', 'count', nf.format(counts[t.ext] || 0)));
+    panel.append(label);
+  }
+}
+
+async function changeTypes(box) {
+  const chosen = [...$('typesPanel').querySelectorAll('input:checked')].map((b) => b.value);
+  if (!chosen.length) {
+    box.checked = true;
+    return progress.flash('Keep at least one file type');
+  }
+  typeInfo.chosen = chosen;
+  renderTypes();
+  try {
+    await murli.setTypes(chosen);
+  } catch (e) {
+    progress.error('index', `Couldn't read the folder: ${e.message || e}`);
+  }
+}
+
+function toggleTypes(open) {
+  const panel = $('typesPanel');
+  const show = open ?? panel.classList.contains('hidden');
+  panel.classList.toggle('hidden', !show);
+  $('typesBtn').setAttribute('aria-expanded', String(show));
 }
 
 function showFolder(root) {
@@ -228,7 +275,9 @@ function resultItem(r) {
   if (r.rel === state.selRel) li.classList.add('sel');
 
   const head = el('div', 'r-head');
-  head.append(el('span', 'r-date', r.date ? fmtDate(r.date) : r.name), el('span', 'r-count', String(r.count)), el('span', 'r-lang', LANG_NAMES[r.lang] || ''));
+  const mixed = state.stats && Object.keys(state.stats.types || {}).length > 1;
+  const meta = [LANG_NAMES[r.lang], mixed ? r.ext.toUpperCase() : ''].filter(Boolean).join(' · ');
+  head.append(el('span', 'r-date', r.date ? fmtDate(r.date) : r.name), el('span', 'r-count', String(r.count)), el('span', 'r-lang', meta));
   li.append(head);
   if (r.date) li.append(el('div', 'r-name', r.rel));
   if (r.snippet) {
@@ -408,6 +457,7 @@ function searchFor(text) {
 }
 
 murli.onSearchText(searchFor);
+murli.onAppError((message) => progress.error('app', `Something went wrong: ${message}`));
 
 /* ---------- Resizable split ---------- */
 (() => {
@@ -437,6 +487,25 @@ murli.onSearchText(searchFor);
 
 /* ---------- Wiring ---------- */
 $('folderBtn').addEventListener('click', pickFolder);
+
+/* ---------- Light / dark theme ---------- */
+const darkQuery = window.matchMedia('(prefers-color-scheme: dark)');
+function showThemeButton() {
+  const dark = darkQuery.matches;
+  $('themeBtn').textContent = dark ? '\u2600' : '\u263e'; // sun in dark mode, moon in light mode
+  $('themeBtn').title = dark ? 'Switch to light theme' : 'Switch to dark theme';
+  $('themeBtn').setAttribute('aria-label', $('themeBtn').title);
+}
+darkQuery.addEventListener('change', showThemeButton);
+$('themeBtn').addEventListener('click', () => murli.setTheme(darkQuery.matches ? 'light' : 'dark'));
+showThemeButton();
+$('typesBtn').addEventListener('click', () => toggleTypes());
+document.addEventListener('mousedown', (e) => {
+  if (!e.target.closest('.types-wrap')) toggleTypes(false);
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') toggleTypes(false);
+});
 $('emptyFolderBtn').addEventListener('click', pickFolder);
 $('refreshBtn').addEventListener('click', () => {
   if (!state.root) return pickFolder();
@@ -487,6 +556,8 @@ document.addEventListener('keydown', (e) => {
     state.mode = saved;
     for (const b of document.querySelectorAll('.modes button')) b.classList.toggle('on', b.dataset.mode === saved);
   }
+  typeInfo = await murli.getTypes();
+  renderTypes();
   const s = await murli.getState();
   state.platform = s.platform;
   $('query').placeholder = `Type or paste a word  ·  ${s.hotkey} searches copied text from any program`;

@@ -1,11 +1,11 @@
-// Reads every .docx under a folder once, keeps its text in memory for searching, and caches the
+// Reads every document of the chosen types (.docx, .doc, .rtf, .odt, .txt) under a folder once, keeps its text in memory for searching, and caches the
 // extracted text on disk (gzip) so later starts only re-read files that are new or changed.
 const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
 const zlib = require('zlib');
 const crypto = require('crypto');
-const mammoth = require('mammoth');
+const { ALL_TYPES, extOf, readText } = require('./readers');
 const TextMatch = require('./textmatch');
 
 const CACHE_VERSION = 1;
@@ -44,7 +44,7 @@ function findDate(s) {
   return null;
 }
 
-async function walk(dir, out) {
+async function walk(dir, types, out) {
   let entries;
   try {
     entries = await fsp.readdir(dir, { withFileTypes: true });
@@ -54,22 +54,24 @@ async function walk(dir, out) {
   for (const e of entries) {
     if (e.name.startsWith('.')) continue;
     const full = path.join(dir, e.name);
-    if (e.isDirectory()) await walk(full, out);
-    else if (e.isFile() && !e.name.startsWith('~$')) {
-      const ext = path.extname(e.name).toLowerCase();
-      if (ext === '.docx' || ext === '.doc') out.push(full);
-    }
+    if (e.isDirectory()) await walk(full, types, out);
+    else if (e.isFile() && !e.name.startsWith('~$') && types.has(extOf(e.name))) out.push(full);
   }
 }
 
 class FolderIndex {
-  constructor(root, cacheDir) {
+  constructor(root, cacheDir, types = ALL_TYPES) {
     this.root = root;
     this.cacheDir = cacheDir;
+    this.types = new Set(types);
     this.docs = new Map(); // relative path -> doc
-    this.oldDocFiles = []; // .doc files that need converting to .docx
     this.failed = []; // files that could not be read
     this.busy = null;
+  }
+
+  // Which file types to search. Files of other types drop out at the next refresh.
+  setTypes(types) {
+    this.types = new Set(types.filter((t) => ALL_TYPES.includes(t)));
   }
 
   cachePath() {
@@ -82,6 +84,7 @@ class FolderIndex {
     return {
       rel,
       name,
+      ext: extOf(rel),
       mtime,
       size,
       norm: TextMatch.normalize(text),
@@ -124,14 +127,12 @@ class FolderIndex {
   }
 
   async _refresh(onProgress) {
-    const all = [];
-    await walk(this.root, all);
-    const docx = all.filter((f) => f.toLowerCase().endsWith('.docx'));
-    this.oldDocFiles = all.filter((f) => f.toLowerCase().endsWith('.doc')).map((f) => path.relative(this.root, f));
+    const files = [];
+    await walk(this.root, this.types, files);
 
     const seen = new Set();
     const todo = [];
-    for (const full of docx) {
+    for (const full of files) {
       const rel = path.relative(this.root, full);
       seen.add(rel);
       let st;
@@ -159,8 +160,7 @@ class FolderIndex {
       while (next < todo.length) {
         const { full, rel, st } = todo[next++];
         try {
-          const { value } = await mammoth.extractRawText({ path: full });
-          this.docs.set(rel, this.makeDoc(rel, st.mtimeMs, st.size, value));
+          this.docs.set(rel, this.makeDoc(rel, st.mtimeMs, st.size, await readText(full)));
         } catch {
           failed.push(rel);
           this.docs.delete(rel);
@@ -177,17 +177,20 @@ class FolderIndex {
 
   stats() {
     const langs = {};
+    const types = {};
     const years = new Set();
     for (const d of this.docs.values()) {
       langs[d.lang] = (langs[d.lang] || 0) + 1;
+      types[d.ext] = (types[d.ext] || 0) + 1;
       if (d.date) years.add(d.date.slice(0, 4));
     }
     return {
       root: this.root,
       files: this.docs.size,
       langs,
+      types,
+      chosenTypes: [...this.types],
       years: [...years].sort().reverse(),
-      oldDocFiles: this.oldDocFiles.length,
       failed: this.failed.length,
     };
   }
@@ -206,6 +209,7 @@ class FolderIndex {
       results.push({
         rel: d.rel,
         name: d.name,
+        ext: d.ext,
         date: d.date,
         lang: d.lang,
         count,
@@ -227,7 +231,7 @@ class FolderIndex {
     if (!d || !d.date) return [];
     const out = [];
     for (const o of this.docs.values()) {
-      if (o.rel !== rel && o.date === d.date && o.lang !== d.lang) out.push({ rel: o.rel, lang: o.lang, name: o.name });
+      if (o.rel !== rel && o.date === d.date && o.lang !== d.lang) out.push({ rel: o.rel, lang: o.lang, ext: o.ext, name: o.name });
     }
     return out;
   }

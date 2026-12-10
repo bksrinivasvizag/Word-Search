@@ -1,6 +1,6 @@
 # Murli Search
 
-A desktop app for Windows and macOS. You choose a folder of murli Word files (Telugu, Hindi, English, all Unicode) and type or paste a word. The left block lists every file that contains it, with the date, the number of matches and a preview line. Clicking a file opens it in the right block, with every match highlighted.
+A desktop app for Windows and macOS. You choose a folder of murli documents (Telugu, Hindi, English, all Unicode) and type or paste a word. The left block lists every file that contains it, with the date, the number of matches and a preview line. Clicking a file opens it in the right block, with every match highlighted.
 
 ## Run it
 
@@ -9,9 +9,12 @@ npm install
 npm start
 ```
 
-The first time, choose your murli folder. Every `.docx` file in it and its subfolders is read once, with progress shown in the bar at the top of the window. The text is cached, so later starts are instant, and only new or changed files are read again. New files dropped into the folder are picked up automatically.
+The first time, choose your murli folder. Every document in it and its subfolders is read once, with progress shown in the bar at the top of the window. The text is cached, so later starts are instant, and only new or changed files are read again. The folder dialog opens at the folder you used last.
 
-To try the app without your own files, run `npm run samples`. It writes a few made-up Telugu, Hindi and English files to `samples/`; choose that folder in the app.
+- **File types** (next to the folder at the top): tick which types to search: Word `.docx`, Word 97–2003 `.doc`, Rich Text `.rtf`, OpenDocument `.odt`, plain text `.txt`. All are ticked at first. Each type shows how many files the folder has. The real format is read from the file itself, so an RTF saved with a `.doc` name still works.
+- **New files:** on a local drive, new or changed files are picked up at once. On a network share (such as `\\NAS\Murlis`), the folder is checked every 10 minutes, and **↻** checks it right away.
+
+To try the app without your own files, run `npm run samples`. It writes a few made-up Telugu, Hindi and English files (`.docx`, `.rtf`, `.odt`, `.txt`) to `samples/`; choose that folder in the app.
 
 ## Searching
 
@@ -38,7 +41,7 @@ To try the app without your own files, run `npm run samples`. It writes a few ma
 
 ## Notes
 
-- Old `.doc` files (Word 97–2003) aren't read. The footer counts them; convert them to `.docx` in Word.
+- A file that can't be read (damaged, or password-protected) is counted in the footer and skipped.
 - Files in old non-Unicode fonts (Kruti Dev, Anu …) are read, but a Unicode search won't match them.
 
 ## Development
@@ -48,6 +51,7 @@ npm test
 ```
 
 - `src/textmatch.js`: matching rules shared by the search and the viewer, so the list's count always equals the highlights.
+- `src/readers.js`: reads .docx, .doc, .rtf, .odt and .txt.
 - `src/indexer.js`: reads the folder, caches text, searches.
 - `src/main.js`, `src/preload.js`: the Electron app.
 - `src/renderer/`: the window.

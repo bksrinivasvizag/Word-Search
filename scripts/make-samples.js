@@ -1,4 +1,4 @@
-// Writes a small folder of sample Word files (made-up text) to try the app and to run the tests:
+// Writes a small folder of sample document files (.docx, .rtf, .odt, .txt) (made-up text) to try the app and to run the tests:
 //   node scripts/make-samples.js [output folder]     (default: ./samples)
 // The files include the cases that trip up Telugu search: a word split across bold and normal
 // formatting, an invisible joiner inside a word, and a vowel sign stored in decomposed form.
@@ -51,8 +51,49 @@ async function writeDocx(rel, paragraphs) {
   fs.writeFileSync(file, await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' }));
 }
 
-const ZWNJ = '‌';
-const VAI_DECOMPOSED = 'ై'; // ై written as two code points
+// RTF the way Word writes it: characters beyond ASCII as \uN followed by a '?' fallback.
+function writeRtf(rel, paragraphs) {
+  const enc = (t) =>
+    [...t]
+      .map((ch) => {
+        const c = ch.charCodeAt(0);
+        if (ch === '\\' || ch === '{' || ch === '}') return '\\' + ch;
+        if (c < 128) return ch;
+        return `\\u${c > 32767 ? c - 65536 : c}?`;
+      })
+      .join('');
+  const body = paragraphs
+    .map((p) => (typeof p === 'string' ? [{ t: p }] : p).map((r) => (r.b ? `{\\b ${enc(r.t)}}` : enc(r.t))).join('') + '\\par\n')
+    .join('');
+  const rtf = `{\\rtf1\\ansi\\ansicpg1252\\uc1\\deff0{\\fonttbl{\\f0 Nirmala UI;}}{\\*\\generator sample;}\n${body}}`;
+  const file = path.join(out, rel);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, rtf, 'latin1');
+}
+
+async function writeOdt(rel, paragraphs) {
+  const zip = new JSZip();
+  zip.file('mimetype', 'application/vnd.oasis.opendocument.text', { compression: 'STORE' });
+  zip.file(
+    'META-INF/manifest.xml',
+    '<?xml version="1.0" encoding="UTF-8"?><manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.2">' +
+      '<manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.text"/>' +
+      '<manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/></manifest:manifest>'
+  );
+  zip.file(
+    'content.xml',
+    '<?xml version="1.0" encoding="UTF-8"?><office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" ' +
+      'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:version="1.2"><office:body><office:text>' +
+      paragraphs.map((p) => `<text:p>${esc(p)}</text:p>`).join('') +
+      '</office:text></office:body></office:document-content>'
+  );
+  const file = path.join(out, rel);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' }));
+}
+
+const ZWNJ = '\u200c';
+const VAI_DECOMPOSED = '\u0c46\u0c56'; // ై written as two code points
 
 const SAMPLES = {
   'Telugu/Sakar_2025-03-15.docx': [
@@ -95,8 +136,20 @@ const SAMPLES = {
 
 (async () => {
   for (const [rel, paragraphs] of Object.entries(SAMPLES)) await writeDocx(rel, paragraphs);
-  // An old-format file (needs converting) and a Word lock file (must be ignored).
-  fs.writeFileSync(path.join(out, 'Telugu', 'Old_2019-05-01.doc'), 'placeholder for an old Word 97-2003 file');
+  writeRtf('Telugu/Sakar_2025-01-10.rtf', [
+    'ఉదయం మురళి · 10-01-2025',
+    [{ t: 'మధురమైన పిల్లలూ, ' }, { t: 'బాబా', b: true }, { t: ' మిమ్మల్ని ప్రేమతో గుర్తు చేసుకుంటున్నారు.' }],
+    'శాంతి మరియు సంతోషం మీ ఖజానా.',
+  ]);
+  // Word often saves RTF under a .doc name; the app reads it by its content, not its name.
+  writeRtf('Telugu/Sakar_2025-01-11.doc', ['ఉదయం మురళి · 11-01-2025', 'బాబాకు ధన్యవాదాలు చెప్పండి.']);
+  fs.writeFileSync(
+    path.join(out, 'Hindi', 'Sakar_2025-01-10.txt'),
+    'प्रातः मुरली · 10-01-2025\r\nमीठे बच्चे, बाबा कहते हैं — सदा खुश रहो।\r\nशान्ति ही शक्ति है।\r\n',
+    'utf8'
+  );
+  await writeOdt('English/Sakar_2025-01-10.odt', ['Morning Murli · 10-01-2025', 'Baba says: stay happy & peaceful <always>.']);
+  // A Word lock file (must be ignored).
   fs.writeFileSync(path.join(out, 'Telugu', '~$kar_2025-03-15.docx'), 'Word lock file');
   console.log(`Sample files written to ${out}`);
 })();

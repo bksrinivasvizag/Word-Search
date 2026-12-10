@@ -10,8 +10,13 @@
   <header class="top">
     <span class="app-name">Murli Search</span>
     <button id="folderBtn" class="folder" title="Change folder">Choose folder</button>
+    <div class="types-wrap">
+      <button id="typesBtn" class="types-btn" aria-haspopup="true" aria-expanded="false" title="Choose which file types to search">All file types</button>
+      <div id="typesPanel" class="types-panel hidden" role="group" aria-label="File types to search"></div>
+    </div>
     <span class="spacer"></span>
     <span id="progressLabel" class="progress-label" aria-live="polite"></span>
+    <button id="themeBtn" class="icon-btn theme-btn" title="Light or dark theme" aria-label="Switch theme"></button>
     <button id="refreshBtn" class="icon-btn" title="Check the folder for new or changed files" aria-label="Refresh">&#x21bb;</button>
     <div id="progress" class="progress" role="progressbar" aria-label="Progress"><div class="bar"></div></div>
   </header>
