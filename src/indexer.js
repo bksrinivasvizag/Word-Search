@@ -289,12 +289,22 @@ class FolderIndex {
       });
     }
     const byDate = (a, b) => (b.date || '').localeCompare(a.date || '') || a.name.localeCompare(b.name);
-    results.sort(sort === 'count' ? (a, b) => b.count - a.count || byDate(a, b) : byDate);
+    // Oldest first; files without a date stay at the end, as in newest first.
+    const byOldest = (a, b) => (!a.date - !b.date) || (a.date || '').localeCompare(b.date || '') || a.name.localeCompare(b.name);
+    const order = { count: (a, b) => b.count - a.count || byDate(a, b), oldest: byOldest }[sort] || byDate;
+    results.sort(order);
     return { files: results.length, matches, results };
   }
 
   get(rel) {
     return this.docs.get(rel);
+  }
+
+  // The files the footer counts: those that couldn't be read, and those with no text (pictures only).
+  problems() {
+    const noText = [...this.docs.values()].filter((d) => !d.norm.trim()).map((d) => d.rel);
+    const byPath = (a, b) => a.localeCompare(b);
+    return { failed: [...this.failed].sort(byPath), noText: noText.sort(byPath) };
   }
 
   // Files of the same date in other languages, for the "same date" buttons in the viewer.

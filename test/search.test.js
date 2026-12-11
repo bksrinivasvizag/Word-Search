@@ -134,8 +134,15 @@ test('one date in every year', async () => {
   assert.strictEqual(index.search('', { day: '18' }).files, 4);
   assert.strictEqual(index.search('Baba', { month: '2' }).files, 1);
   assert.strictEqual(index.search('Baba', { day: '18', month: '1', year: '1970' }).files, 1);
+  // Oldest first, with files that have no date at the end.
+  assert.deepStrictEqual(index.search('Baba', { mode: 'exact', sort: 'oldest' }).results.map((r) => r.date), ['1970-01-18', '2018-01-18', '2018-01-19', '2018-02-18', null]);
   // No word and no date: nothing.
   assert.strictEqual(index.search('', {}).files, 0);
+  // The footer's list: files that couldn't be read and files with no text.
+  fs.writeFileSync(path.join(dir, 'broken.docx'), 'PK\u0003\u0004 not a docx');
+  fs.writeFileSync(path.join(dir, 'empty.txt'), '');
+  await index.refresh();
+  assert.deepStrictEqual(index.problems(), { failed: ['broken.docx'], noText: ['empty.txt'] });
 });
 
 test('indexing a folder of Word files', async () => {

@@ -128,8 +128,16 @@ function showStats(stats) {
   footer.textContent = '';
   if (!stats) return;
   footer.append(`${nf.format(stats.files)} files indexed`);
-  if (stats.noText) footer.append(el('span', 'muted', stats.noText === 1 ? '1 file has no text (pictures only)' : `${nf.format(stats.noText)} files have no text (pictures only)`));
-  if (stats.failed) footer.append(el('span', 'warn', stats.failed === 1 ? "1 file couldn't be read" : `${nf.format(stats.failed)} files couldn't be read`));
+  const listButton = (cls, text) => {
+    const b = el('button', `link ${cls}`, text);
+    b.title = 'Show these files';
+    b.setAttribute('aria-haspopup', 'true');
+    b.addEventListener('click', () => toggleProblems());
+    return b;
+  };
+  if (stats.noText) footer.append(listButton('muted', stats.noText === 1 ? '1 file has no text (pictures only)' : `${nf.format(stats.noText)} files have no text (pictures only)`));
+  if (stats.failed) footer.append(listButton('warn', stats.failed === 1 ? "1 file couldn't be read" : `${nf.format(stats.failed)} files couldn't be read`));
+  if (!stats.noText && !stats.failed) toggleProblems(false);
 
   const year = $('year');
   const keep = year.value;
@@ -138,6 +146,45 @@ function showStats(stats) {
   for (const y of stats.years) year.append(new Option(y, y));
   year.value = [...year.options].some((o) => o.value === keep) ? keep : 'all';
   renderTypes();
+}
+
+/* ---------- Files that couldn't be read, or have no text (the footer's counts) ---------- */
+// Click a count to list the files; click a file to open the original, or ⌂ to show it in its folder.
+const PROBLEM_ROWS = 300;
+
+async function toggleProblems(open) {
+  const panel = $('problemPanel');
+  const show = open ?? panel.classList.contains('hidden');
+  if (!show) return panel.classList.add('hidden');
+  const { failed, noText } = await murli.problemFiles();
+  panel.textContent = '';
+  const group = (title, rels, note) => {
+    if (!rels.length) return;
+    panel.append(el('div', 'heading', `${title} · ${nf.format(rels.length)}`));
+    if (note) panel.append(el('div', 'note', note));
+    for (const rel of rels.slice(0, PROBLEM_ROWS)) {
+      const row = el('div', 'recent');
+      const open = el('button', 'open');
+      open.title = `Open ${rel}`;
+      const name = document.createElement('bdi');
+      name.textContent = rel;
+      open.append(name);
+      open.addEventListener('click', async () => {
+        const res = await murli.openOriginal(rel).catch((e) => ({ error: e.message || e }));
+        if (res.error) progress.error('open', `Couldn't open the file: ${res.error}`);
+      });
+      const folder = el('button', 'forget', state.platform === 'darwin' ? 'Show in Finder' : 'Show in folder');
+      folder.title = 'Show in its folder';
+      folder.setAttribute('aria-label', `Show ${rel} in its folder`);
+      folder.addEventListener('click', () => murli.showInFolder(rel));
+      row.append(open, folder);
+      panel.append(row);
+    }
+    if (rels.length > PROBLEM_ROWS) panel.append(el('div', 'note', `and ${nf.format(rels.length - PROBLEM_ROWS)} more`));
+  };
+  group("Couldn't be read", failed, 'Damaged, password-protected, or not really this file type.');
+  group('No text (pictures only)', noText, 'Scans or pages made of pictures: there is no text to search.');
+  panel.classList.remove('hidden');
 }
 
 /* ---------- File types ---------- */
@@ -318,13 +365,14 @@ function searchSoon() {
 async function runSearch() {
   clearTimeout(searchTimer);
   const query = $('query').value.trim();
+  const cleared = !query && !!state.query;
   state.query = query;
   const seq = ++state.searchSeq;
   showDateFilter();
+  if (cleared) closeDoc(); // the word was cleared: the file it opened goes too
   if (!query && !dateChosen()) {
     state.results = [];
     renderResults();
-    if (state.doc) renderDoc();
     return;
   }
   const opts = { mode: state.mode, lang: $('lang').value, year: $('year').value, day: $('day').value, month: $('month').value, sort: $('sort').value };
@@ -333,6 +381,8 @@ async function runSearch() {
   state.results = res.results;
   state.totalMatches = res.matches;
   renderResults();
+  // A file that isn't in the new list (another word, or another filter) is closed.
+  if (state.doc && !state.results.some((r) => r.rel === state.doc.rel)) closeDoc();
   if (state.doc) renderDoc();
 }
 
@@ -386,6 +436,10 @@ function resultItem(r) {
     li.append(snip);
   }
   li.addEventListener('click', () => openDoc(r.rel));
+  li.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    murli.resultMenu(r.rel).catch((err) => progress.error('open', `Couldn't open the file: ${err.message || err}`));
+  });
   li.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') openDoc(r.rel);
     if (e.key === 'ArrowDown') li.nextElementSibling?.focus();
@@ -402,6 +456,18 @@ async function openDoc(rel) {
   if (state.selRel !== rel) return;
   state.doc = doc;
   renderDoc();
+}
+
+function closeDoc() {
+  state.doc = null;
+  state.selRel = null;
+  state.marks = [];
+  for (const li of $('results').children) li.classList.remove('sel');
+  $('docBar').classList.add('hidden');
+  $('docActions').classList.add('hidden');
+  $('doc').textContent = '';
+  $('empty').classList.remove('hidden');
+  selBtn.classList.add('hidden');
 }
 
 function renderDoc() {
@@ -575,7 +641,7 @@ murli.onAppError((message) => progress.error('app', `Something went wrong: ${mes
   const apply = (px) => {
     const max = window.innerWidth - 420;
     const w = Math.max(300, Math.min(max, px));
-    split.style.gridTemplateColumns = `${w}px 5px minmax(0, 1fr)`;
+    split.style.gridTemplateColumns = `${w}px 12px minmax(0, 1fr)`;
     return w;
   };
   const saved = parseInt(localStorage.getItem('leftWidth'), 10);
@@ -583,7 +649,7 @@ murli.onAppError((message) => progress.error('app', `Something went wrong: ${mes
   divider.addEventListener('mousedown', (e) => {
     e.preventDefault();
     divider.classList.add('dragging');
-    const move = (ev) => localStorage.setItem('leftWidth', apply(ev.clientX));
+    const move = (ev) => localStorage.setItem('leftWidth', apply(ev.clientX - 12)); // 12px: the gap left of the panels
     const up = () => {
       divider.classList.remove('dragging');
       window.removeEventListener('mousemove', move);
@@ -612,11 +678,13 @@ $('typesBtn').addEventListener('click', () => toggleTypes());
 document.addEventListener('mousedown', (e) => {
   if (!e.target.closest('.types-wrap')) toggleTypes(false);
   if (!e.target.closest('.folder-wrap')) toggleFolders(false);
+  if (!e.target.closest('#problemPanel, #footer')) toggleProblems(false);
 });
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     toggleTypes(false);
     toggleFolders(false);
+    toggleProblems(false);
   }
 });
 $('emptyFolderBtn').addEventListener('click', pickFolder);
@@ -642,6 +710,7 @@ function setMode(mode) {
   runSearch();
 }
 for (const id of ['lang', 'year', 'day', 'month', 'sort']) $(id).addEventListener('change', runSearch);
+$('sort').addEventListener('change', () => localStorage.setItem('sort', $('sort').value));
 $('clearDate').addEventListener('click', () => setDate('all', 'all'));
 $('everyYearBtn').addEventListener('click', () => {
   const [, m, d] = state.doc.date.split('-');
@@ -671,6 +740,7 @@ document.addEventListener('keydown', (e) => {
 (async () => {
   zoom(0);
   fillDateBoxes();
+  if ([...$('sort').options].some((o) => o.value === localStorage.getItem('sort'))) $('sort').value = localStorage.getItem('sort');
   const saved = localStorage.getItem('mode');
   if (saved && TextMatch.MODES.includes(saved)) {
     state.mode = saved;

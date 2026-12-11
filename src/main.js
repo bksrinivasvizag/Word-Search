@@ -200,7 +200,7 @@ function registerIpc() {
     if (theme !== 'light' && theme !== 'dark') return null;
     nativeTheme.themeSource = theme;
     writeSettings({ theme });
-    if (win) win.setBackgroundColor(theme === 'dark' ? '#1c1c1b' : '#ffffff');
+    if (win) win.setBackgroundColor(theme === 'dark' ? '#121211' : '#efeeeb');
     return theme;
   });
 
@@ -265,6 +265,35 @@ function registerIpc() {
     return { highlighted: false, error: err || null };
   });
 
+  ipcMain.handle('problem-files', () => (index ? index.problems() : { failed: [], noText: [] }));
+
+  // The original file, in its own program (Word, the PDF viewer …), or selected in Explorer / Finder.
+  // Only files of the open folder: ones in the index, or ones that couldn't be read.
+  const knownFile = (rel) => {
+    const full = resolveDoc(rel);
+    if (!index.get(rel) && !index.failed.includes(rel)) throw new Error('Not a file of this folder');
+    return full;
+  };
+  const openOriginal = async (rel) => ({ error: (await shell.openPath(knownFile(rel))) || null });
+  const showInFolder = (rel) => shell.showItemInFolder(knownFile(rel));
+  ipcMain.handle('open-original', (_e, rel) => openOriginal(rel));
+  ipcMain.handle('show-in-folder', (_e, rel) => {
+    showInFolder(rel);
+    return true;
+  });
+
+  ipcMain.handle('result-menu', (e, rel) => {
+    const full = knownFile(rel);
+    const fail = (err) => send('app-error', `Couldn't open the file: ${err}`);
+    Menu.buildFromTemplate([
+      { label: 'Open the original file', click: () => openOriginal(rel).then((r) => r.error && fail(r.error)) },
+      { label: process.platform === 'darwin' ? 'Show in Finder' : 'Show in folder', click: () => showInFolder(rel) },
+      { type: 'separator' },
+      { label: 'Copy the file path', click: () => clipboard.writeText(full) },
+    ]).popup({ window: BrowserWindow.fromWebContents(e.sender) });
+    return true;
+  });
+
   ipcMain.handle('copy-text', (_e, text) => {
     clipboard.writeText(String(text || ''));
     return true;
@@ -279,7 +308,7 @@ function createWindow() {
     minHeight: 560,
     title: 'Word Search',
     icon: path.join(__dirname, 'assets', 'icon.png'),
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#1c1c1b' : '#ffffff',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#121211' : '#efeeeb',
     show: !AUTOTEST,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
