@@ -2,17 +2,26 @@
 
 A desktop app for Windows and macOS. You choose a folder of murli documents (Telugu, Hindi, English, all Unicode) and type or paste a word. The left block lists every file that contains it, with the date, the number of matches and a preview line. Clicking a file opens it in the right block, with every match highlighted.
 
-## Download Word Search 0.8.0
+## Download Word Search 0.9.0
 
 | Computer | Download |
 |---|---|
-| **Windows** | [Word-Search-Setup-0.8.0.exe](https://github.com/bksrinivasvizag/Word-Search/releases/download/v0.8.0/Word-Search-Setup-0.8.0.exe) |
-| **Mac with Apple chip** (M1 and newer) | [Word-Search-0.7.0-arm64.dmg](https://github.com/bksrinivasvizag/Word-Search/releases/download/v0.7.0/Word-Search-0.7.0-arm64.dmg) (0.7.0: no image search yet) |
+| **Windows** | [Word-Search-Setup-0.9.0.exe](https://github.com/bksrinivasvizag/Word-Search/releases/download/v0.9.0/Word-Search-Setup-0.9.0.exe) |
+| **Mac with Apple chip** (M1 and newer) | [Word-Search-0.7.0-arm64.dmg](https://github.com/bksrinivasvizag/Word-Search/releases/download/v0.7.0/Word-Search-0.7.0-arm64.dmg) (0.7.0: no image search or automatic updates yet) |
 
 - **Windows:** run the Setup file. If "Windows protected your PC" appears, click *More info → Run anyway* (the installer isn't code-signed).
 - **Mac:** open the .dmg and drag Word Search to Applications. The first time, macOS may say it can't check the app: open *System Settings → Privacy & Security* and click *Open Anyway* (once). If it says the app is damaged, run `xattr -cr "/Applications/Word Search.app"` in Terminal.
 
 All versions: [Releases](https://github.com/bksrinivasvizag/Word-Search/releases).
+
+## Updates
+
+On Windows, Word Search updates itself from 0.9.0 on. Install 0.9.0 by hand once; later versions come by themselves.
+
+- It looks for a new version on this project's releases page shortly after it starts and every 4 hours, and downloads it in the background. The new version is installed when you close the app. Your folder and settings are kept.
+- The **version button** at the top right (`v0.9.0`) shows what is happening. When it says **Update ready**, *Restart now* installs the new version at once.
+- To switch this off, untick **Update automatically** there. Then nothing is checked or downloaded until you press *Check for updates*.
+- On a Mac, the version button opens the releases page. (A Mac app can update itself only when it is signed with a paid Apple Developer ID.)
 
 ## Run from the source
 
@@ -52,6 +61,7 @@ Have a screenshot or a photo of a few lines, and want to know which file they ar
 
 - **Open image** chooses an image file (PNG, JPG, WebP, BMP, GIF, AVIF). **Paste image** (or Ctrl+V) takes a screenshot or an image you copied. An image can also be dropped on the window.
 - The Telugu, Hindi or English text in the image is read (OCR) and shown in a box. The language is found by itself. Correct or shorten the text there if needed: the list follows.
+- **The magnifier** beside the text shows the image large in the right block, next to the text, to check that it was read correctly. **−**, **+** or Ctrl + mouse wheel change the size, dragging moves the image, Esc closes it.
 - The list shows the files that contain the text, the closest first, with how much of the text each one has (99%). Clicking a file opens it with the passage highlighted. A few misread letters, or other line breaks in the file, don't matter.
 - If no file really has the text, the list says so and shows only the nearest ones.
 - The language, year and date filters work here too. Typing a word goes back to the normal search.
@@ -61,6 +71,7 @@ Have a screenshot or a photo of a few lines, and want to know which file they ar
 ## In the document block
 
 - **‹ ›** (or F3 / Shift+F3) moves between matches. **A− / A+** changes the text size.
+- A file made from printed pages, with every printed line as its own paragraph, is shown line by line as in Word: no line is broken in two, and the text gets the size that fits the block. A− / A+ change that size separately from other files.
 - **Open in Word**: on Windows, opens the file read-only in Word with every occurrence highlighted, using Word's temporary highlight, which isn't saved. On macOS, opens the file and copies the word, so ⌘F and paste finds it.
 - **Same date** buttons open the murli of the same date in the other languages, when the folder has one.
 - **18 Jan, every year** sets the date to this murli's day and month, so the list shows the same date in all years.
@@ -84,9 +95,10 @@ npm test
 - `src/readers.js`: reads .docx, .doc, .rtf, .odt, .txt and .pdf (pdf.js).
 - `src/indexer.js`: reads the folder, caches text, searches.
 - `src/ocr.js`: reads the text in an image (Tesseract, with its Telugu, Hindi and English data from npm).
+- `src/updates.js`: automatic updates (electron-updater, from the GitHub releases).
 - `src/main.js`, `src/preload.js`: the Electron app.
 - `src/renderer/`: the window.
 
 The logo is `src/assets/logo.svg`; after changing it, `npm run icons` remakes the icon files in `build/` and `src/assets/icon.png`.
 
-Making a release: set the version in `package.json`, commit, tag it (`git tag -a v0.5.0`) and push with the tag. Build `npm run dist:win` on Windows and `npm run dist:mac` on a Mac with Apple chip (`npm test` first on each), then add both files to the release: `gh release upload v0.5.0 dist/Word-Search-Setup-0.5.0.exe` and the same for `Word-Search-0.5.0-arm64.dmg`. Without a code-signing certificate, Windows shows a SmartScreen warning, and the Mac app is signed ad-hoc (no Apple Developer ID), so macOS asks once to allow it. (`.github/workflows/build.yml` can do the same on GitHub's computers when run by hand from the Actions tab.)
+Making a release: set the version in `package.json`, commit, tag it (`git tag -a v0.5.0`) and push with the tag. Build `npm run dist:win` on Windows and `npm run dist:mac` on a Mac with Apple chip (`npm test` first on each), then make the release with the Windows files: `gh release create v0.5.0 dist/Word-Search-Setup-0.5.0.exe dist/Word-Search-Setup-0.5.0.exe.blockmap dist/latest.yml`, and add the Mac file: `gh release upload v0.5.0 dist/Word-Search-0.5.0-arm64.dmg`. **`latest.yml` must be in every release**, from the same build as the Setup file: installed apps find the new version through it. Without a code-signing certificate, Windows shows a SmartScreen warning, and the Mac app is signed ad-hoc (no Apple Developer ID), so macOS asks once to allow it. (`.github/workflows/build.yml` can do the same on GitHub's computers when run by hand from the Actions tab.)

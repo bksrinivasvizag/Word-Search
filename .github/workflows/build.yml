@@ -67,6 +67,8 @@ jobs:
             args: --win --x64
             files: |
               dist/Word-Search-Setup-*.exe
+              dist/Word-Search-Setup-*.exe.blockmap
+              dist/latest.yml
           - os: macos-latest
             target: macos-arm64
             args: --mac --arm64

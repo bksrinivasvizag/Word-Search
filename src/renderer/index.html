@@ -20,6 +20,10 @@
     </div>
     <span class="spacer"></span>
     <span id="progressLabel" class="progress-label" aria-live="polite"></span>
+    <div class="types-wrap version-wrap">
+      <button id="versionBtn" class="types-btn version-btn" aria-haspopup="true" aria-expanded="false" title="Version and updates"></button>
+      <div id="versionPanel" class="types-panel version-panel hidden" role="group" aria-label="Version and updates"></div>
+    </div>
     <button id="themeBtn" class="icon-btn theme-btn" title="Light or dark theme" aria-label="Switch theme"></button>
     <button id="refreshBtn" class="icon-btn" title="Check the folder for new or changed files" aria-label="Refresh">&#x21bb;</button>
     <div id="progress" class="progress" role="progressbar" aria-label="Progress"><div class="bar"></div></div>
@@ -44,6 +48,9 @@
           <div class="picture-head">
             <img id="pictureThumb" alt="The image">
             <span id="pictureInfo"></span>
+            <button id="pictureZoom" class="icon-btn" title="Show the image large, to check the text" aria-label="Show the image large" aria-pressed="false">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.4 15.4L20.5 20.5M10.5 7.8v5.4M7.8 10.5h5.4"/></svg>
+            </button>
             <button id="pictureClose" class="icon-btn" title="Close the image" aria-label="Close the image">&#x00d7;</button>
           </div>
           <textarea id="pictureText" rows="5" spellcheck="false" aria-label="Text read from the image" title="Correct or shorten the text here; the list follows"></textarea>
@@ -109,6 +116,19 @@
         <p class="empty-title">Choose a folder of documents</p>
         <p class="muted">Every document in it and its subfolders is read once. After that, searches are instant.</p>
         <button id="emptyFolderBtn" class="primary">Choose folder</button>
+      </div>
+      <div id="imageView" class="image-view hidden" role="region" aria-label="The image, large">
+        <div class="doc-bar">
+          <div class="doc-title"><b>Image</b><span class="muted">Compare it with the text on the left; correct the text there</span></div>
+          <span class="spacer"></span>
+          <button id="imageSmaller" class="icon-btn" title="Smaller (Ctrl + mouse wheel)" aria-label="Smaller image">&#x2212;</button>
+          <span id="imageSize" class="match-pos"></span>
+          <button id="imageLarger" class="icon-btn" title="Larger (Ctrl + mouse wheel)" aria-label="Larger image">+</button>
+          <button id="imageFit" class="icon-btn" title="As wide as this block">Fit</button>
+          <span class="sep"></span>
+          <button id="imageClose" class="icon-btn" title="Close the large image (Esc)" aria-label="Close the large image">&#x00d7;</button>
+        </div>
+        <div id="imageScroll" class="image-scroll"></div>
       </div>
     </section>
   </main>

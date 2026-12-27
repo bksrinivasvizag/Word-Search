@@ -369,8 +369,47 @@ async function readText(file) {
 }
 
 async function readHtml(file) {
-  if (await isDocx(file)) return (await mammoth.convertToHtml({ path: file })).value;
+  if (await isDocx(file)) return docxHtml(file);
   return paragraphsToHtml(await readParagraphs(file));
 }
 
-module.exports = { TYPES, ALL_TYPES, extOf, readText, readHtml, parseRtf };
+// Many murli files were made from printed pages: every printed line is a paragraph of its own, placed by
+// its indent. The viewer shows such a file line by line, as Word does, and never breaks a line in two.
+// Files with real paragraphs have some far longer than a line.
+const LONGEST_LINE = 140; // letters; the lines of an A4 page have 90 to 125
+function hasPrintedLines(html) {
+  const lengths = html
+    .split('</p>')
+    .map((p) => p.replace(/<[^>]*>/g, '').replace(/&\w+;/g, ' ').trim().length)
+    .filter(Boolean);
+  return lengths.length >= 10 && Math.max(...lengths) <= LONGEST_LINE && lengths.filter((n) => n > 60).length >= lengths.length * 0.4;
+}
+
+// mammoth leaves out indents and centring. They are passed on as classes, which the viewer uses for files
+// with printed lines: "center", and "in5" for a line that starts 5 letter heights further right than most.
+const MAX_INDENT = 40;
+const PLACE_STYLES = ['center', ...Array.from({ length: MAX_INDENT }, (_, i) => `in${i + 1}`)].map((c) => `p[style-name='place ${c}'] => p.${c}:fresh`);
+
+const mostCommon = (values) => {
+  const counts = new Map();
+  for (const v of values) counts.set(v, (counts.get(v) || 0) + 1);
+  return [...counts].reduce((a, b) => (b[1] > a[1] ? b : a), [0, 0])[0];
+};
+
+async function docxHtml(file) {
+  const { getDescendantsOfType } = mammoth.transforms;
+  const start = (p) => Number(p.indent && p.indent.start) || 0; // in twentieths of a point
+  const transformDocument = (doc) => {
+    const base = mostCommon(getDescendantsOfType(doc, 'paragraph').map(start));
+    const points = mostCommon(getDescendantsOfType(doc, 'run').map((r) => r.fontSize).filter(Boolean)) || 12;
+    return mammoth.transforms.paragraph((p) => {
+      if (p.numbering || /heading|title|list|quote|note/i.test(p.styleName || '')) return p; // mammoth has its own rules for these
+      const indent = Math.min(MAX_INDENT, Math.round((start(p) - base) / 20 / points));
+      const place = p.alignment === 'center' ? 'center' : indent > 0 ? `in${indent}` : null;
+      return place ? { ...p, styleId: null, styleName: `place ${place}` } : p;
+    })(doc);
+  };
+  return (await mammoth.convertToHtml({ path: file }, { transformDocument, styleMap: PLACE_STYLES })).value;
+}
+
+module.exports = { TYPES, ALL_TYPES, extOf, readText, readHtml, hasPrintedLines, parseRtf };

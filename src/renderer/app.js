@@ -244,6 +244,62 @@ function toggleTypes(open) {
   $('typesBtn').setAttribute('aria-expanded', String(show));
 }
 
+/* ---------- Version and updates ---------- */
+// The version button in the header: the option to update automatically, and what is happening now.
+let updateState = { canUpdate: false, version: '' };
+
+function renderUpdates(state = updateState) {
+  updateState = state;
+  const { canUpdate, version, auto, status, next, percent } = state;
+  const ready = status === 'ready';
+  $('versionBtn').textContent = ready ? 'Update ready' : `v${version}`;
+  $('versionBtn').classList.toggle('ready', ready);
+
+  const panel = $('versionPanel');
+  const focused = panel.contains(document.activeElement) && document.activeElement.dataset.key;
+  panel.textContent = '';
+  const line = el('div', 'line');
+  line.append('Word Search ', el('b', null, version));
+  const button = (text, action, primary) => {
+    const b = el('button', primary ? 'primary' : null, text);
+    b.dataset.key = action;
+    b.addEventListener('click', () => murli.updateAction(action));
+    return b;
+  };
+  const note = (text, warn) => el('div', `note${warn ? ' warn' : ''}`, text);
+  panel.append(line);
+  if (!canUpdate) {
+    panel.append(note('New versions are on the releases page.'), button('Open the releases page', 'releases'));
+  } else {
+    const check = button('Check for updates', 'check');
+    if (status === 'checking') panel.append(note('Checking for updates…'));
+    else if (status === 'latest') panel.append(note('This is the newest version.'), check);
+    else if (status === 'available') panel.append(note(`Version ${next} is available.`), button('Download and install', 'download', true));
+    else if (status === 'downloading') panel.append(note(`Downloading version ${next} · ${percent}%`));
+    else if (ready) panel.append(note(`Version ${next} is downloaded. It is installed when you close Word Search.`), button('Restart now', 'restart', true));
+    else if (status === 'error') panel.append(note("Couldn't get the update. Check the internet connection and try again.", true), check);
+    else panel.append(check);
+    const label = el('label');
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.checked = auto;
+    box.dataset.key = 'auto';
+    box.addEventListener('change', () => murli.updateAction('auto', box.checked));
+    label.append(box, el('span', null, 'Update automatically'));
+    panel.append(label);
+  }
+  if (focused) panel.querySelector(`[data-key="${focused}"]`)?.focus();
+}
+
+function toggleVersion(open) {
+  const show = open ?? $('versionPanel').classList.contains('hidden');
+  $('versionPanel').classList.toggle('hidden', !show);
+  $('versionBtn').setAttribute('aria-expanded', String(show));
+}
+
+murli.onUpdateState(renderUpdates);
+$('versionBtn').addEventListener('click', () => toggleVersion());
+
 /* ---------- Recent folders (the folder button's drop-down) ---------- */
 async function renderFolders() {
   const panel = $('folderPanel');
@@ -471,6 +527,7 @@ function resultItem(r) {
 
 /* ---------- Document block ---------- */
 async function openDoc(rel) {
+  imageView.toggle(false);
   state.selRel = rel;
   for (const li of $('results').children) li.classList.toggle('sel', li.dataset.rel === rel);
   const doc = await track('open', 'Opening file…', () => murli.openDoc(rel));
@@ -487,6 +544,7 @@ function closeDoc() {
   $('docBar').classList.add('hidden');
   $('docActions').classList.add('hidden');
   $('doc').textContent = '';
+  printedLines.show(false);
   $('empty').classList.remove('hidden');
   selBtn.classList.add('hidden');
 }
@@ -520,9 +578,66 @@ function renderDoc() {
   body.classList.toggle('passage', !!state.passage);
   state.marks = highlight(body, state.passage ? passageRanges(state.passage) : wordRanges(state.query, state.mode, d.ext === 'pdf'));
   $('wordBtn').textContent = d.ext === 'pdf' ? 'Open PDF' : 'Open in Word';
+  printedLines.show(d.printedLines);
   state.cur = 0;
   showCurrent(true);
 }
+
+// Files made from printed pages, one paragraph per printed line (hasPrintedLines in readers.js). No line
+// is broken in two: the text gets the size at which the widest line fits the block, up to the usual
+// size. A- and A+ change it from there, separately from other files; larger text can be scrolled sideways.
+const printedLines = (() => {
+  const box = $('doc');
+  const SMALLEST = 12;
+  let widest = 0; // the widest line, in letter heights (em); 0 while the file is an ordinary one
+  let zoomed = parseFloat(localStorage.getItem('linesZoom')) || 1;
+
+  function fit() {
+    if (!widest) return;
+    const pad = parseFloat(getComputedStyle(box).paddingLeft) * 2;
+    const room = Math.floor((box.clientWidth - pad) / widest * 10) / 10;
+    const usual = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--doc-size'));
+    box.style.fontSize = `${Math.max(SMALLEST, Math.min(usual, room) * zoomed)}px`;
+  }
+
+  function show(on) {
+    widest = 0;
+    box.classList.toggle('lines', !!on);
+    box.style.fontSize = '';
+    box.style.removeProperty('--line-width');
+    if (!on) return;
+    const size = parseFloat(getComputedStyle(box).fontSize);
+    const rows = [...box.querySelectorAll(':scope > p')].map((p) => {
+      const indent = Number((p.className.match(/\bin(\d+)\b/) || [])[1]) || 0;
+      return { p, indent, width: p.getBoundingClientRect().width / size };
+    });
+    if (!rows.length) return;
+    // A line that reaches the right edge goes on in the next one; a shorter one ends its paragraph.
+    const sorted = rows.map((r) => r.width + r.indent).sort((a, b) => a - b);
+    const usual = sorted[Math.floor(sorted.length * 0.75)];
+    for (const { p, indent, width } of rows) {
+      const tabs = (p.textContent.match(/\t/g) || []).length;
+      if (indent) p.style.paddingLeft = `${indent}em`;
+      if (tabs >= 2) p.classList.add('spread'); // date, title … spread over the line with tabs
+      else if (width + indent >= usual * 0.9 && !p.classList.contains('center')) p.classList.add('full');
+      else p.classList.add('end');
+    }
+    widest = sorted[sorted.length - 1] * 1.005;
+    box.style.setProperty('--line-width', `${widest}em`);
+    fit();
+  }
+
+  function zoom(delta) {
+    if (!widest) return false;
+    zoomed = Math.min(2.5, Math.max(0.6, Math.round((zoomed + Math.sign(delta) * 0.1) * 10) / 10));
+    localStorage.setItem('linesZoom', zoomed);
+    fit();
+    return true;
+  }
+
+  new ResizeObserver(fit).observe(box);
+  return { show, zoom };
+})();
 
 // What to highlight: functions from normalized text to [start, end] ranges, or null for nothing.
 function wordRanges(query, mode, loose) {
@@ -614,6 +729,7 @@ function step(delta) {
 }
 
 function zoom(delta) {
+  if (delta && printedLines.zoom(delta)) return;
   const size = Math.min(32, Math.max(13, (parseInt(localStorage.getItem('docSize'), 10) || 18) + delta));
   localStorage.setItem('docSize', size);
   document.documentElement.style.setProperty('--doc-size', `${size}px`);
@@ -706,7 +822,92 @@ function showPicture(picture) {
   $('pictureInfo').classList.remove('warn');
   if (picture) $('pictureThumb').src = picture.thumb;
   else $('pictureThumb').removeAttribute('src');
+  imageView.set(picture ? picture.full : null);
 }
+
+// The magnifier: the image large in the right block, beside the text read from it, so the two can be
+// compared and the text corrected. It covers the open document until it is closed or a file is opened.
+const imageView = (() => {
+  const box = $('imageScroll');
+  let canvas = null; // the image as it was read: upright
+  let scale = 1;
+  let fitted = true; // as wide as the block, also when the block changes size
+
+  const isOpen = () => !$('imageView').classList.contains('hidden');
+
+  // (x, y): the point of the block that stays where it is; its middle if not given.
+  function resize(to, x = box.clientWidth / 2, y = box.clientHeight / 2) {
+    if (!canvas) return;
+    const next = Math.min(8, Math.max(0.1, to));
+    const grow = next / scale;
+    const [left, top] = [(box.scrollLeft + x) * grow - x, (box.scrollTop + y) * grow - y];
+    scale = next;
+    canvas.style.width = `${canvas.width * scale}px`;
+    box.scrollTo(left, top);
+    $('imageSize').textContent = `${Math.round(scale * 100)}%`;
+  }
+
+  function fit() {
+    fitted = true;
+    const pad = parseFloat(getComputedStyle(box).paddingLeft) * 2 + 2; // and the image's border
+    if (canvas && box.clientWidth > pad) resize((box.clientWidth - pad) / canvas.width);
+  }
+
+  function zoom(by, x, y) {
+    fitted = false;
+    resize(scale * by, x, y);
+  }
+
+  function toggle(open = !isOpen()) {
+    const show = open && !!canvas;
+    if (show === isOpen()) return;
+    $('imageView').classList.toggle('hidden', !show);
+    $('pictureCard').classList.toggle('comparing', show);
+    $('pictureZoom').setAttribute('aria-pressed', String(show));
+    if (!show) return;
+    fit();
+    box.scrollTo(0, 0);
+    $('pictureText').focus(); // ready to correct
+  }
+
+  function set(image) {
+    toggle(false);
+    canvas = image;
+    box.replaceChildren(...(image ? [image] : []));
+  }
+
+  new ResizeObserver(() => {
+    if (isOpen() && fitted) fit();
+  }).observe(box);
+  box.addEventListener(
+    'wheel',
+    (e) => {
+      if (!e.ctrlKey) return; // the plain wheel scrolls
+      e.preventDefault();
+      const r = box.getBoundingClientRect();
+      zoom(e.deltaY < 0 ? 1.15 : 1 / 1.15, e.clientX - r.left, e.clientY - r.top);
+    },
+    { passive: false }
+  );
+  box.addEventListener('mousedown', (e) => {
+    if (e.button !== 0 || e.target !== canvas) return; // not on a scroll bar
+    e.preventDefault();
+    const move = (ev) => box.scrollBy(-ev.movementX, -ev.movementY);
+    const up = () => {
+      window.removeEventListener('mousemove', move);
+      window.removeEventListener('mouseup', up);
+    };
+    window.addEventListener('mousemove', move);
+    window.addEventListener('mouseup', up);
+  });
+  $('imageSmaller').addEventListener('click', () => zoom(1 / 1.25));
+  $('imageLarger').addEventListener('click', () => zoom(1.25));
+  $('imageFit').addEventListener('click', fit);
+  $('imageClose').addEventListener('click', () => toggle(false));
+  $('pictureZoom').addEventListener('click', () => toggle());
+  $('pictureThumb').addEventListener('click', () => toggle());
+  return { set, toggle };
+})();
 
 // Any picture Chromium can show, turned upright, as PNG for the reader, plus a small one for the card.
 async function decodePicture(blob) {
@@ -726,7 +927,7 @@ async function decodePicture(blob) {
   const png = await new Promise((resolve) => full.toBlob(resolve, 'image/png'));
   const thumb = draw(Math.min(1, 240 / bitmap.width)).toDataURL('image/png');
   bitmap.close();
-  return { png: new Uint8Array(await png.arrayBuffer()), thumb };
+  return { png: new Uint8Array(await png.arrayBuffer()), thumb, full };
 }
 
 async function searchPicture(blob) {
@@ -754,6 +955,7 @@ async function searchPicture(blob) {
   if (seq !== pictureSeq) return;
   progress.end('picture');
   $('pictureText').value = read.text;
+  $('pictureText').setSelectionRange(0, 0); // the magnifier puts the cursor here: start at the first line
   $('pictureInfo').classList.toggle('warn', !read.sure);
   if (!read.text) $('pictureInfo').textContent = 'No Telugu, Hindi or English text found in this image. You can type it below.';
   else if (!read.sure) $('pictureInfo').textContent = 'This image is hard to read. Check the text below.';
@@ -866,15 +1068,18 @@ $('themeBtn').addEventListener('click', () => murli.setTheme(darkQuery.matches ?
 showThemeButton();
 $('typesBtn').addEventListener('click', () => toggleTypes());
 document.addEventListener('mousedown', (e) => {
-  if (!e.target.closest('.types-wrap')) toggleTypes(false);
+  if (!e.target.closest('.types-wrap') || e.target.closest('.version-wrap')) toggleTypes(false);
+  if (!e.target.closest('.version-wrap')) toggleVersion(false);
   if (!e.target.closest('.folder-wrap')) toggleFolders(false);
   if (!e.target.closest('#problemPanel, #footer')) toggleProblems(false);
 });
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     toggleTypes(false);
+    toggleVersion(false);
     toggleFolders(false);
     toggleProblems(false);
+    imageView.toggle(false);
   }
 });
 $('emptyFolderBtn').addEventListener('click', pickFolder);
@@ -939,6 +1144,7 @@ document.addEventListener('keydown', (e) => {
     state.mode = saved;
     for (const b of document.querySelectorAll('.modes button')) b.classList.toggle('on', b.dataset.mode === saved);
   }
+  renderUpdates(await murli.getUpdates());
   typeInfo = await murli.getTypes();
   renderTypes();
   const s = await murli.getState();

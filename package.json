@@ -1,7 +1,7 @@
 {
   "name": "murli-word-search",
   "productName": "Word Search",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "Search a word across a folder of Telugu, Hindi and English Word files and open each file with the word highlighted.",
   "main": "src/main.js",
   "private": true,
@@ -53,12 +53,18 @@
     },
     "directories": {
       "buildResources": "build"
+    },
+    "publish": {
+      "provider": "github",
+      "owner": "bksrinivasvizag",
+      "repo": "Word-Search"
     }
   },
   "dependencies": {
     "@tesseract.js-data/eng": "^1.0.0",
     "@tesseract.js-data/hin": "^1.0.0",
     "@tesseract.js-data/tel": "^1.0.0",
+    "electron-updater": "^6.8.11",
     "jszip": "^3.10.2",
     "mammoth": "^1.13.1",
     "pdfjs-dist": "^6.5.438",

@@ -4,8 +4,9 @@ const fs = require('fs');
 const os = require('os');
 const { execFile } = require('child_process');
 const { FolderIndex } = require('./indexer');
-const { TYPES, ALL_TYPES, extOf, readHtml } = require('./readers');
+const { TYPES, ALL_TYPES, extOf, readHtml, hasPrintedLines } = require('./readers');
 const { readPicture } = require('./ocr');
+const { createUpdates } = require('./updates');
 
 // MURLI_AUTOTEST runs the app against a folder, searches, opens the first result,
 // saves a screenshot and quits. With "picture" (a file) it searches by picture instead of a word.
@@ -185,7 +186,38 @@ $app.Activate()
   });
 }
 
+// The app can update itself only where it was installed by its Windows installer. A Mac app must be signed
+// with an Apple Developer ID for that, so there the version button only leads to the releases page.
+const RELEASES = 'https://github.com/bksrinivasvizag/Word-Search/releases/latest';
+const canUpdate = process.platform === 'win32' && app.isPackaged && (!AUTOTEST || !!AUTOTEST.updates);
+let updates = null;
+
+function startUpdates() {
+  if (!canUpdate) return;
+  const { autoUpdater } = require('electron-updater');
+  autoUpdater.logger = null;
+  updates = createUpdates({
+    updater: autoUpdater,
+    version: app.getVersion(),
+    auto: readSettings().autoUpdate !== false,
+    saveAuto: (autoUpdate) => writeSettings({ autoUpdate }),
+    onChange: (state) => send('update-state', { canUpdate, ...state }),
+  });
+  updates.start();
+}
+
 function registerIpc() {
+  ipcMain.handle('get-updates', () => (updates ? { canUpdate, ...updates.state() } : { canUpdate: false, version: app.getVersion() }));
+  ipcMain.handle('update-action', (_e, action, value) => {
+    if (action === 'releases') return shell.openExternal(RELEASES);
+    if (!updates) return null;
+    if (action === 'auto') updates.setAuto(!!value);
+    else if (action === 'check') updates.check(true);
+    else if (action === 'download') updates.download(true);
+    else if (action === 'restart') updates.restart();
+    return null;
+  });
+
   ipcMain.handle('get-types', () => ({ all: TYPES, chosen: chosenTypes() }));
 
   ipcMain.handle('set-types', async (_e, types) => {
@@ -271,7 +303,7 @@ function registerIpc() {
     const full = resolveDoc(rel);
     const value = (await readHtml(full)) || '<p><em>This file has no text to show: it holds only pictures of text (for example a scan).</em></p>';
     const doc = index.get(rel);
-    return { rel, name: path.basename(rel), ext: extOf(rel), date: doc && doc.date, lang: doc && doc.lang, html: value, sameDate: index.sameDate(rel) };
+    return { rel, name: path.basename(rel), ext: extOf(rel), date: doc && doc.date, lang: doc && doc.lang, html: value, printedLines: hasPrintedLines(value), sameDate: index.sameDate(rel) };
   });
 
   ipcMain.handle('open-in-word', async (_e, rel, query) => {
@@ -372,6 +404,7 @@ app.whenReady().then(async () => {
     process.platform === 'darwin' ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }]) : null
   );
   registerIpc();
+  startUpdates();
   createWindow();
 
   if (AUTOTEST) return runAutotest().catch((e) => {

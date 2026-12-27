@@ -7,6 +7,8 @@ const { execFileSync } = require('child_process');
 const TextMatch = require('../src/textmatch');
 const { FolderIndex, findDate, dateFromName, detectLanguage } = require('../src/indexer');
 const { readPicture } = require('../src/ocr');
+const { readHtml, readText, hasPrintedLines } = require('../src/readers');
+const { createUpdates } = require('../src/updates');
 
 const count = (text, query, mode) => TextMatch.countMatches(TextMatch.normalize(text), TextMatch.buildRegex(query, mode));
 
@@ -315,6 +317,104 @@ test('PDF files', async () => {
   // Only for Indian scripts: in English, "into" must not match "in to".
   assert.equal(TextMatch.countMatches('go in to the room', TextMatch.buildRegex('into', 'exact', true)), 0);
   assert.equal(TextMatch.countMatches(TextMatch.normalize('అప్పుడు'), TextMatch.buildRegex('అప్పుడు', 'exact', false)), 1);
+});
+
+test('a file made from printed pages keeps its lines, indents and centring', async () => {
+  const JSZip = require('jszip');
+  const line = 'यह एक छपी हुई पंक्ति है जो पन्ने के एक किनारे से दूसरे किनारे तक जाती है और फिर अगली पंक्ति में चलती है';
+  // [text, indent in twentieths of a point, alignment]
+  const rows = [['पाठ का नाम', 0, 'center'], ...Array.from({ length: 12 }, () => [line, 560, 'left']), ['एक छोटी पंक्ति', 1760, 'left']];
+  const xml = rows
+    .map(([t, left, jc]) => `<w:p><w:pPr><w:ind w:left="${left}"/><w:jc w:val="${jc}"/></w:pPr><w:r><w:rPr><w:sz w:val="24"/></w:rPr><w:t>${t}</w:t></w:r></w:p>`)
+    .join('');
+  const zip = new JSZip();
+  zip.file('[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>');
+  zip.file('_rels/.rels', '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>');
+  zip.file('word/document.xml', `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${xml}</w:body></w:document>`);
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'murli-lines-')), 'lines.docx');
+  fs.writeFileSync(file, await zip.generateAsync({ type: 'nodebuffer' }));
+
+  const html = await readHtml(file);
+  assert.strictEqual(hasPrintedLines(html), true);
+  assert.ok(html.startsWith('<p class="center">पाठ का नाम</p>'), html.slice(0, 60));
+  assert.strictEqual(html.split(`<p>${line}</p>`).length - 1, 12); // the usual indent of the file: no class
+  assert.ok(html.endsWith('<p class="in5">एक छोटी पंक्ति</p>')); // (1760 - 560) / 20 = 60 points, 5 letters of 12 points
+  assert.strictEqual((await readText(file)).split(line).length - 1, 12);
+
+  // Real paragraphs are longer than a printed line, and a short note has no lines to keep.
+  const paragraphs = (n, text) => `<p>${text}</p>`.repeat(n);
+  assert.strictEqual(hasPrintedLines(paragraphs(12, line) + paragraphs(1, line + line)), false);
+  assert.strictEqual(hasPrintedLines(paragraphs(5, line)), false);
+  assert.strictEqual(hasPrintedLines(paragraphs(20, 'गीत की पंक्ति')), false);
+});
+
+// A stand-in for electron-updater that does nothing by itself: the test sends its events.
+function fakeUpdates(auto) {
+  const updater = new (require('events').EventEmitter)();
+  const calls = [];
+  updater.checkForUpdates = async () => calls.push('check');
+  updater.downloadUpdate = async () => calls.push('download');
+  updater.quitAndInstall = (...args) => calls.push(['install', ...args]);
+  const saved = [];
+  const updates = createUpdates({ updater, version: '1.0.0', auto, saveAuto: (on) => saved.push(on), onChange: () => {} });
+  return { updater, updates, calls, saved, status: () => updates.state().status };
+}
+
+test('automatic updates: found, downloaded, and installed when the app closes', () => {
+  const { updater, updates, calls, status } = fakeUpdates(true);
+  updates.check();
+  updates.check(); // already checking
+  assert.deepStrictEqual(calls, ['check']);
+  updater.emit('update-available', { version: '1.1.0' });
+  assert.deepStrictEqual(calls, ['check', 'download']);
+  updater.emit('download-progress', { percent: 41.7 });
+  assert.deepStrictEqual([status(), updates.state().percent, updates.state().next], ['downloading', 41, '1.1.0']);
+  updates.restart(); // not downloaded yet: nothing to install
+  updater.emit('update-downloaded', { version: '1.1.0' });
+  assert.strictEqual(status(), 'ready');
+  assert.strictEqual(updater.autoInstallOnAppQuit, true);
+  updater.emit('error', new Error('offline')); // the downloaded version is still there
+  assert.strictEqual(status(), 'ready');
+  updates.restart();
+  assert.deepStrictEqual(calls, ['check', 'download', ['install', true, true]]);
+});
+
+test('automatic updates off: nothing is downloaded or installed unless asked', () => {
+  const { updater, updates, calls, saved, status } = fakeUpdates(false);
+  updates.start();
+  assert.deepStrictEqual(calls, []);
+  assert.strictEqual(updater.autoInstallOnAppQuit, false);
+  updates.check(true);
+  updater.emit('update-available', { version: '1.1.0' });
+  assert.deepStrictEqual([status(), calls], ['available', ['check']]);
+  updates.download(true);
+  assert.deepStrictEqual([status(), calls], ['downloading', ['check', 'download']]);
+  assert.strictEqual(updater.autoInstallOnAppQuit, true); // this version was asked for
+  updater.emit('update-downloaded', { version: '1.1.0' });
+  updates.setAuto(false);
+  assert.strictEqual(updater.autoInstallOnAppQuit, false);
+  assert.deepStrictEqual(saved, [false]);
+
+  // Turning the option on gets a version that was already found.
+  const later = fakeUpdates(false);
+  later.updates.check(true);
+  later.updater.emit('update-available', { version: '1.1.0' });
+  later.updates.setAuto(true);
+  assert.deepStrictEqual(later.calls, ['check', 'download']);
+  later.updates.setAuto(false);
+});
+
+test('no internet: shown only when the user asked', () => {
+  const { updater, updates, status } = fakeUpdates(true);
+  updates.check();
+  updater.emit('error', new Error('offline'));
+  assert.strictEqual(status(), 'idle');
+  updates.check(true);
+  updater.emit('error', new Error('offline'));
+  assert.strictEqual(status(), 'error');
+  updates.check(true);
+  updater.emit('update-not-available', { version: '1.0.0' });
+  assert.strictEqual(status(), 'latest');
 });
 
 /* ---------- Search by picture ---------- */
