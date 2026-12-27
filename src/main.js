@@ -5,9 +5,11 @@ const os = require('os');
 const { execFile } = require('child_process');
 const { FolderIndex } = require('./indexer');
 const { TYPES, ALL_TYPES, extOf, readHtml } = require('./readers');
+const { readPicture } = require('./ocr');
 
 // MURLI_AUTOTEST runs the app against a folder, searches, opens the first result,
-// saves a screenshot and quits. Used to check the app without clicking through it.
+// saves a screenshot and quits. With "picture" (a file) it searches by picture instead of a word.
+// Used to check the app without clicking through it.
 const AUTOTEST = process.env.MURLI_AUTOTEST ? JSON.parse(process.env.MURLI_AUTOTEST) : null;
 if (AUTOTEST) app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'word-search-test-')));
 else carryOverFromOldName();
@@ -248,6 +250,23 @@ function registerIpc() {
 
   ipcMain.handle('search', (_e, query, opts) => (index ? index.search(query, opts) : { files: 0, matches: 0, results: [] }));
 
+  // The "Paste image" button: the same as Ctrl+V in the window.
+  ipcMain.handle('paste', (e) => {
+    e.sender.focus();
+    e.sender.paste();
+    return true;
+  });
+
+  // Search by picture: first the text in the picture, then the files that contain that text.
+  ipcMain.handle('read-picture', (_e, png) => {
+    // Most of the folder's files are in one language, so a picture of one of them probably is too.
+    const langs = index ? index.stats().langs : {};
+    const likely = Object.keys(langs).sort((a, b) => langs[b] - langs[a]);
+    return readPicture(Buffer.from(png), { likely, onProgress: (p) => progress('picture', Math.round(p * 100), 100) });
+  });
+
+  ipcMain.handle('search-passage', (_e, text, filters) => (index ? index.searchPassage(text, filters) : { files: 0, matches: 0, results: [], close: false }));
+
   ipcMain.handle('open-doc', async (_e, rel) => {
     const full = resolveDoc(rel);
     const value = (await readHtml(full)) || '<p><em>This file has no text to show: it holds only pictures of text (for example a scan).</em></p>';
@@ -330,7 +349,10 @@ async function runAutotest() {
   for (const f of [...(AUTOTEST.recent || [])].reverse()) rememberFolder(f);
   rememberFolder(folder);
   await openFolder(folder);
-  const result = await win.webContents.executeJavaScript(`window.__autotest(${JSON.stringify(query)}, ${JSON.stringify(mode)}, ${JSON.stringify({ day: AUTOTEST.day, month: AUTOTEST.month })})`);
+  const picture = AUTOTEST.picture && `data:image/${path.extname(AUTOTEST.picture).slice(1).replace('jpg', 'jpeg')};base64,${fs.readFileSync(AUTOTEST.picture).toString('base64')}`;
+  const result = picture
+    ? await win.webContents.executeJavaScript(`window.__autotestPicture(${JSON.stringify(picture)})`)
+    : await win.webContents.executeJavaScript(`window.__autotest(${JSON.stringify(query)}, ${JSON.stringify(mode)}, ${JSON.stringify({ day: AUTOTEST.day, month: AUTOTEST.month })})`);
   console.log(`AUTOTEST ${JSON.stringify(result)}`);
   const dom = await win.webContents.executeJavaScript(
     `({ textMatch: typeof TextMatch, doc: document.getElementById('docName').textContent, marks: document.querySelectorAll('#doc mark').length, current: [...document.querySelectorAll('#doc mark.cur')].map((m) => m.textContent).join('|'), rows: document.querySelectorAll('#results li').length })`

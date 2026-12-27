@@ -2,12 +2,12 @@
 
 A desktop app for Windows and macOS. You choose a folder of murli documents (Telugu, Hindi, English, all Unicode) and type or paste a word. The left block lists every file that contains it, with the date, the number of matches and a preview line. Clicking a file opens it in the right block, with every match highlighted.
 
-## Download Word Search 0.7.0
+## Download Word Search 0.8.0
 
 | Computer | Download |
 |---|---|
-| **Windows** | [Word-Search-Setup-0.7.0.exe](https://github.com/bksrinivasvizag/Word-Search/releases/download/v0.7.0/Word-Search-Setup-0.7.0.exe) |
-| **Mac with Apple chip** (M1 and newer) | [Word-Search-0.7.0-arm64.dmg](https://github.com/bksrinivasvizag/Word-Search/releases/download/v0.7.0/Word-Search-0.7.0-arm64.dmg) |
+| **Windows** | [Word-Search-Setup-0.8.0.exe](https://github.com/bksrinivasvizag/Word-Search/releases/download/v0.8.0/Word-Search-Setup-0.8.0.exe) |
+| **Mac with Apple chip** (M1 and newer) | [Word-Search-0.7.0-arm64.dmg](https://github.com/bksrinivasvizag/Word-Search/releases/download/v0.7.0/Word-Search-0.7.0-arm64.dmg) (0.7.0: no image search yet) |
 
 - **Windows:** run the Setup file. If "Windows protected your PC" appears, click *More info → Run anyway* (the installer isn't code-signed).
 - **Mac:** open the .dmg and drag Word Search to Applications. The first time, macOS may say it can't check the app: open *System Settings → Privacy & Security* and click *Open Anyway* (once). If it says the app is damaged, run `xattr -cr "/Applications/Word Search.app"` in Terminal.
@@ -46,6 +46,18 @@ To try the app without your own files, run `npm run samples`. It writes a few ma
 - **Date** (day and month): searches only the files of that date in every year. Choose 18 and January to search the 18 January murlis of all years; leave the word empty to list them all. Day alone (the 18th of every month), month alone (every January), or with a year also work. **×** goes back to any date.
 - The date is read from the file name in the usual murli styles: `18-01-18`, `18.01.1970`, `18 Jan 13`, `30june11`, `AM260118`, `SM22059`, `AV MP 18012017`. A name with only a day and a month (`09 May.pdf`) takes the year from its folder. A week or a span (`18 Jan - 24 Jan Notice Board`) has no single date. Without a date in the name, the first lines of the murli are used.
 
+## Searching by image
+
+Have a screenshot or a photo of a few lines, and want to know which file they are from?
+
+- **Open image** chooses an image file (PNG, JPG, WebP, BMP, GIF, AVIF). **Paste image** (or Ctrl+V) takes a screenshot or an image you copied. An image can also be dropped on the window.
+- The Telugu, Hindi or English text in the image is read (OCR) and shown in a box. The language is found by itself. Correct or shorten the text there if needed: the list follows.
+- The list shows the files that contain the text, the closest first, with how much of the text each one has (99%). Clicking a file opens it with the passage highlighted. A few misread letters, or other line breaks in the file, don't matter.
+- If no file really has the text, the list says so and shows only the nearest ones.
+- The language, year and date filters work here too. Typing a word goes back to the normal search.
+- The image is read on your own computer, without internet; it isn't sent anywhere.
+- Printed text works best. Handwriting isn't read, and a blurred or very tilted photo gives more mistakes.
+
 ## In the document block
 
 - **‹ ›** (or F3 / Shift+F3) moves between matches. **A− / A+** changes the text size.
@@ -71,6 +83,7 @@ npm test
 - `src/textmatch.js`: matching rules shared by the search and the viewer, so the list's count always equals the highlights.
 - `src/readers.js`: reads .docx, .doc, .rtf, .odt, .txt and .pdf (pdf.js).
 - `src/indexer.js`: reads the folder, caches text, searches.
+- `src/ocr.js`: reads the text in an image (Tesseract, with its Telugu, Hindi and English data from npm).
 - `src/main.js`, `src/preload.js`: the Electron app.
 - `src/renderer/`: the window.
 

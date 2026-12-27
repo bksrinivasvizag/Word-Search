@@ -6,6 +6,7 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 const TextMatch = require('../src/textmatch');
 const { FolderIndex, findDate, dateFromName, detectLanguage } = require('../src/indexer');
+const { readPicture } = require('../src/ocr');
 
 const count = (text, query, mode) => TextMatch.countMatches(TextMatch.normalize(text), TextMatch.buildRegex(query, mode));
 
@@ -106,6 +107,47 @@ test('dates in murli file names', () => {
     'notes.docx': null,
   };
   for (const [rel, date] of Object.entries(cases)) assert.strictEqual(dateFromName(rel.split('/').join(path.sep)), date, rel);
+});
+
+test('the list shows a word with its joiners, as the file has it', async () => {
+  // బాప్‌దాదా is typed with a ZWNJ after the virama, so ప్ and ద don't join. Search ignores it.
+  const word = 'బాప్‌దాదా';
+  const text = 'పిల్లలను చూసి ' + word + ' సంతోషిస్తున్నారు. ' + word + ' వచ్చారు.';
+  const { norm, joins } = TextMatch.normalizeKeepingJoins(text);
+  assert.strictEqual(norm, TextMatch.normalize(text));
+  assert.strictEqual(TextMatch.withJoins(norm, joins, 0, norm.length), text.normalize('NFD'));
+  assert.strictEqual(TextMatch.normalizeKeepingJoins('no joiners').joins, null);
+  for (const [query, mode] of [['బాప్దాదా', 'exact'], [word, 'exact'], ['దాదా', 'contains'], ['సంతోష', 'starts']]) {
+    const re = TextMatch.buildRegex(query, mode);
+    const s = TextMatch.snippets(norm, re, 1, 70, joins)[0];
+    assert.strictEqual(s.before + s.match + s.after, text.normalize('NFC'), query);
+  }
+  const [s] = TextMatch.snippets(norm, TextMatch.buildRegex('బాప్దాదా', 'exact'), 1, 70, joins);
+  assert.strictEqual(s.match, word);
+
+  // Through the index and its cache; a cache from before (version 1, no joiners) is read again.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'murli-joins-'));
+  const cache = fs.mkdtempSync(path.join(os.tmpdir(), 'murli-joins-cache-'));
+  fs.writeFileSync(path.join(dir, '31-12-15.txt'), text);
+  const index = new FolderIndex(dir, cache);
+  await index.refresh();
+  const look = (ix) => ix.search('బాప్దాదా', { mode: 'exact' }).results[0].snippet.match;
+  assert.strictEqual(look(index), word);
+  const again = new FolderIndex(dir, cache);
+  await again.loadCache();
+  assert.strictEqual(look(again), word);
+  const zlib = require('zlib');
+  const st = fs.statSync(path.join(dir, '31-12-15.txt'));
+  const v1 = { version: 1, root: dir, files: [{ rel: '31-12-15.txt', mtime: st.mtimeMs, size: st.size, text: TextMatch.normalize(text).normalize('NFC') }] };
+  fs.writeFileSync(index.cachePath(), zlib.gzipSync(JSON.stringify(v1)));
+  const old = new FolderIndex(dir, cache);
+  await old.loadCache();
+  assert.strictEqual(look(old), 'బాప్దాదా'); // usable at once, without the joiner
+  const progress = [];
+  await old.refresh((p) => progress.push(p.total));
+  assert.strictEqual(progress[0], 1); // read again
+  assert.strictEqual(look(old), word);
+  assert.strictEqual(JSON.parse(zlib.gunzipSync(fs.readFileSync(index.cachePath()))).version, 2);
 });
 
 test('one date in every year', async () => {
@@ -273,4 +315,91 @@ test('PDF files', async () => {
   // Only for Indian scripts: in English, "into" must not match "in to".
   assert.equal(TextMatch.countMatches('go in to the room', TextMatch.buildRegex('into', 'exact', true)), 0);
   assert.equal(TextMatch.countMatches(TextMatch.normalize('అప్పుడు'), TextMatch.buildRegex('అప్పుడు', 'exact', false)), 1);
+});
+
+/* ---------- Search by picture ---------- */
+// The text in test/fixtures/*-picture.png (made up).
+const PICTURES = {
+  hi: ['hindi-picture.png', 'सुबह बगीचे में बच्चों ने फूलों को पानी दिया। शिक्षक ने कहा कि हर पौधे की देखभाल प्यार से करो। फिर सबने मिलकर एक मीठा गीत गाया और घर लौट आये।'],
+  te: ['telugu-picture.png', 'ఉదయం తోటలో పిల్లలు పూల మొక్కలకు నీళ్లు పోశారు. ప్రతి మొక్కను ప్రేమగా చూసుకోండి అని గురువు చెప్పారు. తర్వాత అందరూ కలిసి ఒక పాట పాడి ఇంటికి వెళ్లారు.'],
+  en: ['english-picture.png', 'In the morning the children watered the flowers in the garden. The teacher asked them to look after every plant with love. Then they all sang a song together and went home.'],
+};
+
+test('a passage is found in spite of wrong letters, spaces and line breaks', () => {
+  const [, text] = PICTURES.hi;
+  const file = TextMatch.normalize(`पहला पाठ। बच्चों की कहानी सुनो।\n\n${text.replace(/ /g, (s, i) => (i % 3 ? s : '\n'))}\n\nदूसरा पाठ। घर में सब सुखी थे।`);
+  const start = file.indexOf('सुबह');
+  const end = file.indexOf('आये') + 'आये'.length;
+
+  const same = TextMatch.buildPassage(text).find(file);
+  assert.strictEqual(same.score, 1);
+  assert.deepStrictEqual([same.start, same.end], [start, end]);
+
+  // OCR mistakes: a wrong letter, a missing dot, a split word, a quote mark that isn't there.
+  const read = `'${text.replace('शिक्षक', 'शिश्षक').replace('बच्चों', 'बच्चो').replace('देखभाल', 'देख भाल')}`;
+  assert.notStrictEqual(read.slice(1), text);
+  const misread = TextMatch.buildPassage(read).find(file);
+  assert.ok(misread.score > 0.95, String(misread.score));
+  assert.deepStrictEqual([misread.start, misread.end], [start, end]);
+
+  // Another text is not found, and a few letters are too little to look for.
+  const other = TextMatch.buildPassage(text).find(TextMatch.normalize('आज बाज़ार में बहुत भीड़ थी और सब लोग सब्ज़ी खरीद रहे थे।'));
+  assert.ok(!other || other.score < 0.35);
+  assert.strictEqual(TextMatch.buildPassage(' ।-? अब'), null);
+});
+
+test('words before a passage that are also in it are not part of it', () => {
+  const passage = TextMatch.buildPassage('The sweetest children remember that the world is about to change');
+  const file = 'Sweet children, stay here. The sweetest children remember that the world is about to change. Children, go home.';
+  const { start, end } = passage.find(file);
+  assert.strictEqual(file.slice(start, end), 'The sweetest children remember that the world is about to change');
+  // A phrase that the passage itself has twice stays, both times.
+  const twice = 'go home sweet children and listen well, go home sweet children and sleep now';
+  const at = TextMatch.buildPassage(twice).find(`first, ${twice}, last`);
+  assert.deepStrictEqual([at.start, at.end], [7, 7 + twice.length]);
+});
+
+test('the files that contain the text of a picture, the closest first', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'murli-passage-'));
+  const cache = fs.mkdtempSync(path.join(os.tmpdir(), 'murli-passage-cache-'));
+  const [, text] = PICTURES.en;
+  const write = (name, s) => fs.writeFileSync(path.join(dir, name), s);
+  write('05-06-23.txt', `Morning class.\n${text}\nThe end.`);
+  write('05-06-24.txt', `Morning class.\n${text}\nThe end.`);
+  write('07-08-24.txt', `Evening class.\n${text.slice(0, 115)}. Nobody else came that day, and it rained until night.`);
+  write('09-09-24.txt', 'The market was full of people. They were buying fruit and rice for the feast.');
+  const index = new FolderIndex(dir, cache);
+  await index.refresh();
+
+  const found = index.searchPassage(text.replace('watered', 'waterod'));
+  assert.strictEqual(found.close, true);
+  assert.deepStrictEqual(found.results.map((r) => r.name), ['05-06-24.txt', '05-06-23.txt', '07-08-24.txt']); // equal scores: newest first
+  assert.ok(found.results[0].score > 0.98 && found.results[2].score < 0.9);
+  assert.ok(found.results[0].snippet.match.startsWith('In the morning the children watered'));
+  assert.deepStrictEqual(index.searchPassage(text, { year: '2023' }).results.map((r) => r.name), ['05-06-23.txt']);
+  assert.strictEqual(index.searchPassage(text, { lang: 'te' }).files, 0);
+
+  const missing = index.searchPassage('Yesterday two engineers repaired the old bridge across the river without any help');
+  assert.strictEqual(missing.close, false);
+  assert.strictEqual(index.searchPassage('ab').files, 0);
+});
+
+// The languages are read at the same time: each picture has its own worker thread.
+test('the text in a picture is read in its own language', { concurrency: true }, async (t) => {
+  const picture = (name) => fs.readFileSync(path.join(__dirname, 'fixtures', name));
+  await Promise.all([
+    ...Object.entries(PICTURES).map(([lang, [name, text]]) =>
+      t.test(name, async () => {
+        const progress = [];
+        // Hindi is tried first; the others are found because Hindi doesn't fit.
+        const read = await readPicture(picture(name), { likely: ['hi'], onProgress: (p) => progress.push(p) });
+        assert.strictEqual(read.lang, lang);
+        assert.ok(read.sure, `confidence ${read.confidence}`);
+        const at = TextMatch.buildPassage(read.text).find(TextMatch.normalize(`${text}`));
+        assert.ok(at && at.score > 0.9, `${at && at.score}: ${read.text}`);
+        assert.ok(progress.length && progress.every((p) => p >= 0 && p <= 1));
+      })
+    ),
+    t.test('not a picture', () => assert.rejects(readPicture(Buffer.from('not a picture')))),
+  ]);
 });

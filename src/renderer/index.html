@@ -29,6 +29,25 @@
     <section class="left" aria-label="Search">
       <div class="search-box">
         <input id="query" type="search" placeholder="Type or paste a word" autocomplete="off" spellcheck="false" aria-label="Search word">
+        <div class="picture-row" role="group" aria-label="Search by image">
+          <button id="openPictureBtn" title="Choose an image of some text, to find the file it is in">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.6"/><path d="M4 18l5.2-5 3.3 3 3.7-4.2L21 16.5"/></svg>
+            Open image
+          </button>
+          <button id="pastePictureBtn" title="Search the text in a screenshot or an image you copied (or press Ctrl+V, or drop an image on the window)">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="5" width="14" height="16" rx="2"/><path d="M9 5V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v1a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1z"/><path d="M9 12h6M9 16h4"/></svg>
+            Paste image
+          </button>
+          <input id="pictureFile" type="file" accept="image/png,image/jpeg,image/webp,image/bmp,image/gif,image/avif" class="hidden" tabindex="-1" aria-hidden="true">
+        </div>
+        <div id="pictureCard" class="picture-card hidden">
+          <div class="picture-head">
+            <img id="pictureThumb" alt="The image">
+            <span id="pictureInfo"></span>
+            <button id="pictureClose" class="icon-btn" title="Close the image" aria-label="Close the image">&#x00d7;</button>
+          </div>
+          <textarea id="pictureText" rows="5" spellcheck="false" aria-label="Text read from the image" title="Correct or shorten the text here; the list follows"></textarea>
+        </div>
         <div class="modes" role="radiogroup" aria-label="Match">
           <button data-mode="exact" role="radio">Exact word</button>
           <button data-mode="starts" role="radio" class="on">Starts with</button>

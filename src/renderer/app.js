@@ -14,7 +14,9 @@ const state = {
   platform: '',
   mode: 'starts',
   query: '',
+  passage: '', // the text read from a picture, while searching by picture
   results: [],
+  close: true, // by picture: false when no file really has the text
   shown: 0,
   selRel: null,
   doc: null, // { rel, name, date, lang, html, sameDate }
@@ -88,6 +90,10 @@ const progress = (() => {
       running.set(task, { text, done, total });
       paint();
     },
+    // Moves the bar of a task that is running; a late report of a finished one is ignored.
+    update(task, done, total) {
+      if (running.has(task)) this.start(task, running.get(task).text, done, total);
+    },
     end(task, doneText) {
       running.delete(task);
       paint();
@@ -115,6 +121,7 @@ async function track(task, text, fn, doneText) {
 }
 
 murli.onProgress(({ task, done, total }) => {
+  if (task === 'picture') return progress.update('picture', done, total);
   if (task !== 'index') return;
   if (total === 0 && done === 0) progress.start('index', 'Checking the folder…');
   else if (done < total) progress.start('index', `Reading files · ${nf.format(done)} of ${nf.format(total)}`, done, total);
@@ -314,7 +321,7 @@ function showFolder(root) {
 murli.onFolder(({ root }) => showFolder(root));
 murli.onIndexReady((stats) => {
   showStats(stats);
-  if (state.query || dateChosen()) runSearch();
+  if (state.query || state.passage || dateChosen()) runSearch();
   progress.flash(`${nf.format(stats.files)} files ready`);
 });
 
@@ -365,20 +372,25 @@ function searchSoon() {
 async function runSearch() {
   clearTimeout(searchTimer);
   const query = $('query').value.trim();
-  const cleared = !query && !!state.query;
+  const passage = pictureOpen() ? $('pictureText').value.trim() : '';
+  const cleared = !query && !passage && !!(state.query || state.passage);
   state.query = query;
+  state.passage = passage;
   const seq = ++state.searchSeq;
   showDateFilter();
   if (cleared) closeDoc(); // the word was cleared: the file it opened goes too
-  if (!query && !dateChosen()) {
+  if (!query && !passage && (pictureOpen() || !dateChosen())) {
     state.results = [];
     renderResults();
     return;
   }
-  const opts = { mode: state.mode, lang: $('lang').value, year: $('year').value, day: $('day').value, month: $('month').value, sort: $('sort').value };
-  const res = await track('search', query ? 'Searching…' : 'Listing files…', () => murli.search(query, opts));
+  const filters = { lang: $('lang').value, year: $('year').value, day: $('day').value, month: $('month').value };
+  const res = passage
+    ? await track('search', 'Searching…', () => murli.searchPassage(passage, filters))
+    : await track('search', query ? 'Searching…' : 'Listing files…', () => murli.search(query, { ...filters, mode: state.mode, sort: $('sort').value }));
   if (seq !== state.searchSeq) return;
   state.results = res.results;
+  state.close = res.close;
   state.totalMatches = res.matches;
   renderResults();
   // A file that isn't in the new list (another word, or another filter) is closed.
@@ -394,7 +406,12 @@ function renderResults() {
   state.shown = 0;
   const summary = $('summary');
   summary.textContent = '';
-  if (state.query) {
+  $('sort').classList.toggle('hidden', !!state.passage); // by picture, the closest file is always first
+  if (state.passage) {
+    const n = state.results.length;
+    if (n && state.close) summary.append(el('b', null, fileCount(n)), ' · the closest first');
+    else summary.append(el('b', null, 'No file has this text'), n ? ' · the nearest ones:' : '');
+  } else if (state.query) {
     summary.append(el('b', null, fileCount(state.results.length)), ` · ${nf.format(state.totalMatches || 0)} matches`);
   } else if (dateChosen()) {
     summary.append(el('b', null, fileCount(state.results.length)), ` · ${dateText()}`);
@@ -426,7 +443,11 @@ function resultItem(r) {
   const mixed = state.stats && Object.keys(state.stats.types || {}).length > 1;
   const meta = [LANG_NAMES[r.lang], mixed ? r.ext.toUpperCase() : ''].filter(Boolean).join(' · ');
   head.append(el('span', 'r-date', r.date ? fmtDate(r.date) : r.name));
-  if (state.query) head.append(el('span', 'r-count', String(r.count)));
+  if (state.passage) {
+    const share = el('span', 'r-count', `${Math.floor(r.score * 100)}%`);
+    share.title = "How much of the image's text is in this file";
+    head.append(share);
+  } else if (state.query) head.append(el('span', 'r-count', String(r.count)));
   head.append(el('span', 'r-lang', meta));
   li.append(head);
   if (r.date) li.append(el('div', 'r-name', r.rel));
@@ -496,17 +517,39 @@ function renderDoc() {
 
   const body = $('doc');
   body.innerHTML = d.html; // produced by mammoth from the user's own .docx; text is escaped
-  state.marks = highlight(body, state.query, state.mode, d.ext === 'pdf');
+  body.classList.toggle('passage', !!state.passage);
+  state.marks = highlight(body, state.passage ? passageRanges(state.passage) : wordRanges(state.query, state.mode, d.ext === 'pdf'));
   $('wordBtn').textContent = d.ext === 'pdf' ? 'Open PDF' : 'Open in Word';
   state.cur = 0;
   showCurrent(true);
 }
 
+// What to highlight: functions from normalized text to [start, end] ranges, or null for nothing.
+function wordRanges(query, mode, loose) {
+  const regex = TextMatch.buildRegex(query, mode, loose);
+  if (!regex) return null;
+  return (norm) => {
+    const out = [];
+    TextMatch.forEachMatch(norm, regex, (s, e) => {
+      out.push([s, e]);
+    });
+    return out;
+  };
+}
+
+function passageRanges(text) {
+  const passage = TextMatch.buildPassage(text);
+  if (!passage) return null;
+  return (norm) => {
+    const at = passage.find(norm);
+    return at && at.score >= 0.35 ? [[at.start, at.end]] : [];
+  };
+}
+
 // Wraps every match in <mark>. A match may cross formatting (part of a word in bold),
 // so it can span several text nodes; marks[i] lists all pieces of match i.
-function highlight(container, query, mode, loose = false) {
-  const regex = TextMatch.buildRegex(query, mode, loose);
-  if (!regex) return [];
+function highlight(container, findRanges) {
+  if (!findRanges) return [];
   const nodes = [];
   let combined = '';
   let prevBlock = null;
@@ -522,10 +565,9 @@ function highlight(container, query, mode, loose = false) {
   }
 
   const { text: norm, map } = TextMatch.normalizeWithMap(combined);
-  const ranges = [];
-  TextMatch.forEachMatch(norm, regex, (s, e) => {
+  const ranges = findRanges(norm).map(([s, e]) => {
     const last = map[e - 1];
-    ranges.push([map[s], last + (combined.codePointAt(last) > 0xffff ? 2 : 1)]);
+    return [map[s], last + (combined.codePointAt(last) > 0xffff ? 2 : 1)];
   });
 
   const marks = ranges.map(() => []);
@@ -553,7 +595,7 @@ function highlight(container, query, mode, loose = false) {
 
 function showCurrent(scroll) {
   const n = state.marks.length;
-  $('matchPos').textContent = state.query ? (n ? `${state.cur + 1} of ${n}` : 'No matches') : '';
+  $('matchPos').textContent = state.query || state.passage ? (n ? `${state.cur + 1} of ${n}` : 'No matches') : '';
   document.querySelectorAll('mark.cur').forEach((m) => m.classList.remove('cur'));
   if (!n) {
     $('doc').scrollTop = 0;
@@ -577,13 +619,23 @@ function zoom(delta) {
   document.documentElement.style.setProperty('--doc-size', `${size}px`);
 }
 
+// What Word or a PDF viewer should look for. Their search takes one short phrase, so for a passage it
+// is the start of its longest unbroken piece, in the file's own words.
+function textToFind() {
+  if (!state.passage) return state.query;
+  const pieces = (state.marks[0] || []).map((m) => m.textContent.trim());
+  const longest = pieces.reduce((a, b) => (b.length > a.length ? b : a), '');
+  return longest.length > 100 ? longest.slice(0, 100).replace(/\s+\S*$/, '') : longest;
+}
+
 async function openInWord() {
   if (!state.doc) return;
   const pdf = state.doc.ext === 'pdf';
-  const res = await track('word', pdf ? 'Opening the PDF…' : 'Opening in Word…', () => murli.openInWord(state.doc.rel, state.query));
+  const find = textToFind();
+  const res = await track('word', pdf ? 'Opening the PDF…' : 'Opening in Word…', () => murli.openInWord(state.doc.rel, find));
   if (res.error) progress.error('word', `Couldn't open the file: ${res.error}`);
-  else if (res.highlighted) progress.flash('Opened in Word with the word highlighted');
-  else if (state.query) progress.flash(`Opened. Press ${state.platform === 'darwin' ? '⌘F' : 'Ctrl+F'} and paste to find the word.`);
+  else if (res.highlighted) progress.flash(find ? `Opened in Word with the ${state.passage ? 'text' : 'word'} highlighted` : 'Opened in Word');
+  else if (find) progress.flash(`Opened. Press ${state.platform === 'darwin' ? '⌘F' : 'Ctrl+F'} and paste to find the word.`);
 }
 
 async function copyParagraph() {
@@ -626,6 +678,7 @@ selBtn.addEventListener('click', () => {
 });
 
 function searchFor(text) {
+  showPicture(null);
   $('query').value = text;
   $('query').focus();
   runSearch();
@@ -633,6 +686,143 @@ function searchFor(text) {
 
 murli.onSearchText(searchFor);
 murli.onAppError((message) => progress.error('app', `Something went wrong: ${message}`));
+
+/* ---------- Search by image ---------- */
+// A picture of some text (a screenshot, a photo of a page) is opened, pasted or dropped. Its text is
+// read on this computer (src/ocr.js) into a box where it can be corrected, and the list shows the files
+// that contain it. Typing a word goes back to the normal search.
+const MAX_SIDE = 4000; // larger photos are made smaller: they are slower to read, not clearer
+let pictureSeq = 0;
+
+const pictureOpen = () => !$('pictureCard').classList.contains('hidden');
+
+function showPicture(picture) {
+  pictureSeq++; // a picture still being read is no longer wanted
+  progress.end('picture');
+  $('pictureCard').classList.toggle('hidden', !picture);
+  document.querySelector('.modes').classList.toggle('hidden', !!picture); // exact, starts, contains: for words
+  $('pictureText').value = '';
+  $('pictureInfo').textContent = '';
+  $('pictureInfo').classList.remove('warn');
+  if (picture) $('pictureThumb').src = picture.thumb;
+  else $('pictureThumb').removeAttribute('src');
+}
+
+// Any picture Chromium can show, turned upright, as PNG for the reader, plus a small one for the card.
+async function decodePicture(blob) {
+  const bitmap = await createImageBitmap(blob);
+  const draw = (scale) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    const g = canvas.getContext('2d');
+    g.fillStyle = '#fff'; // behind a transparent picture
+    g.fillRect(0, 0, canvas.width, canvas.height);
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    return canvas;
+  };
+  const full = draw(Math.min(1, MAX_SIDE / Math.max(bitmap.width, bitmap.height)));
+  const png = await new Promise((resolve) => full.toBlob(resolve, 'image/png'));
+  const thumb = draw(Math.min(1, 240 / bitmap.width)).toDataURL('image/png');
+  bitmap.close();
+  return { png: new Uint8Array(await png.arrayBuffer()), thumb };
+}
+
+async function searchPicture(blob) {
+  if (!state.root) return progress.flash('Choose a folder first');
+  let picture;
+  try {
+    picture = await decodePicture(blob);
+  } catch {
+    return progress.error('picture', "Couldn't open this image. PNG, JPG, WebP, BMP, GIF and AVIF work.");
+  }
+  $('query').value = '';
+  showPicture(picture);
+  const seq = pictureSeq;
+  runSearch(); // clears the list of the search before
+  $('pictureInfo').textContent = 'Reading the image…';
+  progress.start('picture', 'Reading the image…');
+  let read;
+  try {
+    read = await murli.readPicture(picture.png);
+  } catch (e) {
+    if (seq !== pictureSeq) return;
+    showPicture(null);
+    return progress.error('picture', `Couldn't read the image: ${String(e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')}`);
+  }
+  if (seq !== pictureSeq) return;
+  progress.end('picture');
+  $('pictureText').value = read.text;
+  $('pictureInfo').classList.toggle('warn', !read.sure);
+  if (!read.text) $('pictureInfo').textContent = 'No Telugu, Hindi or English text found in this image. You can type it below.';
+  else if (!read.sure) $('pictureInfo').textContent = 'This image is hard to read. Check the text below.';
+  else $('pictureInfo').textContent = `${LANG_NAMES[read.lang]} text from the image. You can correct it below.`;
+  await runSearch();
+}
+
+const pictureIn = (files) => [...(files || [])].find((f) => f.type.startsWith('image/'));
+
+$('openPictureBtn').addEventListener('click', () => $('pictureFile').click());
+$('pictureFile').addEventListener('change', () => {
+  const file = $('pictureFile').files[0];
+  if (file) searchPicture(file);
+  $('pictureFile').value = ''; // so the same picture can be chosen again
+});
+$('pictureClose').addEventListener('click', () => {
+  showPicture(null);
+  runSearch();
+  $('query').focus();
+});
+$('pictureText').addEventListener('input', searchSoon);
+
+// The button pastes as Ctrl+V does, so a screenshot, a copied image and an image file copied in
+// Explorer all work; but it only takes an image, never text.
+let pasteButton = false;
+function nothingToPaste() {
+  progress.flash('No image to paste. Copy an image or take a screenshot first.');
+}
+
+$('pastePictureBtn').addEventListener('click', async () => {
+  pasteButton = true;
+  await murli.paste();
+  setTimeout(() => {
+    if (pasteButton) nothingToPaste(); // nothing at all on the clipboard: no paste event came
+    pasteButton = false;
+  }, 500);
+});
+
+document.addEventListener('paste', (e) => {
+  const picture = pictureIn(e.clipboardData.files);
+  const imageOnly = pasteButton;
+  pasteButton = false;
+  if (imageOnly && !picture) {
+    e.preventDefault();
+    return nothingToPaste();
+  }
+  // Text copied from Word also comes with a picture of it: with Ctrl+V the text is what was meant.
+  if (!picture || (!imageOnly && e.clipboardData.getData('text/plain').trim())) return;
+  e.preventDefault();
+  searchPicture(picture);
+});
+
+const dragsFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
+document.addEventListener('dragover', (e) => {
+  if (!dragsFiles(e)) return;
+  e.preventDefault();
+  document.body.classList.add('dropping');
+});
+document.addEventListener('dragleave', (e) => {
+  if (!e.relatedTarget) document.body.classList.remove('dropping'); // left the window
+});
+document.addEventListener('drop', (e) => {
+  if (!dragsFiles(e)) return;
+  e.preventDefault();
+  document.body.classList.remove('dropping');
+  const picture = pictureIn(e.dataTransfer.files);
+  if (picture) searchPicture(picture);
+  else progress.flash('Drop an image (PNG, JPG …) to search the text in it');
+});
 
 /* ---------- Resizable split ---------- */
 (() => {
@@ -692,7 +882,10 @@ $('refreshBtn').addEventListener('click', () => {
   if (!state.root) return pickFolder();
   murli.refresh().catch((e) => progress.error('index', `Couldn't read the folder: ${e.message || e}`));
 });
-$('query').addEventListener('input', searchSoon);
+$('query').addEventListener('input', () => {
+  if (pictureOpen() && $('query').value.trim()) showPicture(null); // a word is typed: back to searching words
+  searchSoon();
+});
 $('query').addEventListener('keydown', (e) => {
   if (e.key === 'Enter') runSearch();
 });
@@ -767,4 +960,20 @@ window.__autotest = async (query, mode, { day = 'all', month = 'all' } = {}) => 
   if (state.results[0]) await openDoc(state.results[0].rel);
   await new Promise((r) => setTimeout(r, 400));
   return { files: state.results.length, matches: state.totalMatches, highlighted: state.marks.length };
+};
+
+// The same check for a picture (a data: URL): read it, open the closest file, report.
+window.__autotestPicture = async (url) => {
+  const bytes = Uint8Array.from(atob(url.split(',')[1]), (c) => c.charCodeAt(0));
+  await searchPicture(new Blob([bytes], { type: url.slice(5, url.indexOf(';')) }));
+  if (state.results[0]) await openDoc(state.results[0].rel);
+  await new Promise((r) => setTimeout(r, 400));
+  return {
+    info: $('pictureInfo').textContent,
+    text: $('pictureText').value,
+    files: state.results.map((r) => [r.rel, Math.floor(r.score * 100)]),
+    close: state.close,
+    highlighted: state.marks.map((pieces) => pieces.map((m) => m.textContent).join(' ')),
+    find: textToFind(),
+  };
 };

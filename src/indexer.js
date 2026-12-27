@@ -8,7 +8,9 @@ const crypto = require('crypto');
 const { ALL_TYPES, extOf, readText } = require('./readers');
 const TextMatch = require('./textmatch');
 
-const CACHE_VERSION = 1;
+// 2: the cached text keeps invisible joiners (ZWNJ), so the list shows words as the file has them.
+// A version 1 cache is still used at once, and its files are read again in the background.
+const CACHE_VERSION = 2;
 const READ_CONCURRENCY = 4;
 
 function detectLanguage(text) {
@@ -111,6 +113,9 @@ async function walk(dir, types, out) {
   }
 }
 
+// Newest first.
+const byDate = (a, b) => (b.date || '').localeCompare(a.date || '') || a.name.localeCompare(b.name);
+
 class FolderIndex {
   constructor(root, cacheDir, types = ALL_TYPES) {
     this.root = root;
@@ -133,13 +138,15 @@ class FolderIndex {
 
   makeDoc(rel, mtime, size, text) {
     const name = path.basename(rel);
+    const { norm, joins } = TextMatch.normalizeKeepingJoins(text);
     return {
       rel,
       name,
       ext: extOf(rel),
       mtime,
       size,
-      norm: TextMatch.normalize(text),
+      norm,
+      joins,
       lang: detectLanguage(text),
       date: dateFromName(rel) || findDate(text.slice(0, 400)),
     };
@@ -149,8 +156,12 @@ class FolderIndex {
     try {
       const raw = zlib.gunzipSync(await fsp.readFile(this.cachePath())).toString('utf8');
       const data = JSON.parse(raw);
-      if (data.version !== CACHE_VERSION) return;
-      for (const f of data.files) this.docs.set(f.rel, this.makeDoc(f.rel, f.mtime, f.size, f.text));
+      if (data.version !== CACHE_VERSION && data.version !== 1) return;
+      for (const f of data.files) {
+        const doc = this.makeDoc(f.rel, f.mtime, f.size, f.text);
+        if (data.version === 1 || f.stale) doc.stale = true; // text without its joiners: read it again
+        this.docs.set(f.rel, doc);
+      }
     } catch {
       // No cache yet, or unreadable: the folder is read from scratch.
     }
@@ -159,8 +170,9 @@ class FolderIndex {
   async saveCache() {
     const files = [];
     for (const d of this.docs.values()) {
-      // The normalized text is all that search needs; NFC keeps the cache small.
-      files.push({ rel: d.rel, mtime: d.mtime, size: d.size, text: d.norm.normalize('NFC') });
+      // The normalized text with its joiners put back; NFC keeps the cache small.
+      const text = TextMatch.withJoins(d.norm, d.joins, 0, d.norm.length).normalize('NFC');
+      files.push({ rel: d.rel, mtime: d.mtime, size: d.size, text, ...(d.stale && { stale: true }) });
     }
     await fsp.mkdir(this.cacheDir, { recursive: true });
     const gz = zlib.gzipSync(JSON.stringify({ version: CACHE_VERSION, root: this.root, files }));
@@ -201,7 +213,7 @@ class FolderIndex {
         continue;
       }
       const cached = this.docs.get(rel);
-      if (!cached || cached.mtime !== st.mtimeMs || cached.size !== st.size) todo.push({ full, rel, st });
+      if (!cached || cached.stale || cached.mtime !== st.mtimeMs || cached.size !== st.size) todo.push({ full, rel, st });
     }
     let changed = false;
     for (const rel of [...this.docs.keys()]) {
@@ -257,23 +269,31 @@ class FolderIndex {
     };
   }
 
-  // day and month ('1'..'31', '1'..'12' or 'all') pick a date of every year: day 18 and month 1 are
-  // the 18 January files of all years. With no word, the files of the chosen date are listed.
-  search(query, { mode = 'starts', lang = 'all', year = 'all', month = 'all', day = 'all', sort = 'date' } = {}) {
-    const regex = TextMatch.buildRegex(query, mode);
-    const byDateOnly = !regex && (month !== 'all' || day !== 'all');
-    if (!regex && !byDateOnly) return { files: 0, matches: 0, results: [] };
-    const pdfRegex = regex && TextMatch.buildRegex(query, mode, true); // see buildRegex: spaces inside PDF words
+  // The files the filters let through. day and month ('1'..'31', '1'..'12' or 'all') pick a date of
+  // every year: day 18 and month 1 are the 18 January files of all years.
+  *filtered({ lang = 'all', year = 'all', month = 'all', day = 'all' } = {}) {
     const mm = month === 'all' ? null : String(month).padStart(2, '0');
     const dd = day === 'all' ? null : String(day).padStart(2, '0');
-    const results = [];
-    let matches = 0;
     for (const d of this.docs.values()) {
       if (lang !== 'all' && d.lang !== lang) continue;
       if (year !== 'all' && (!d.date || !d.date.startsWith(year))) continue;
       if ((mm || dd) && !d.date) continue;
       if (mm && d.date.slice(5, 7) !== mm) continue;
       if (dd && d.date.slice(8, 10) !== dd) continue;
+      yield d;
+    }
+  }
+
+  // With no word, the files of the chosen date are listed.
+  search(query, { mode = 'starts', sort = 'date', ...filters } = {}) {
+    const regex = TextMatch.buildRegex(query, mode);
+    const { month = 'all', day = 'all' } = filters;
+    const byDateOnly = !regex && (month !== 'all' || day !== 'all');
+    if (!regex && !byDateOnly) return { files: 0, matches: 0, results: [] };
+    const pdfRegex = regex && TextMatch.buildRegex(query, mode, true); // see buildRegex: spaces inside PDF words
+    const results = [];
+    let matches = 0;
+    for (const d of this.filtered(filters)) {
       const re = d.ext === 'pdf' ? pdfRegex : regex;
       const count = re ? TextMatch.countMatches(d.norm, re) : 0;
       if (re && !count) continue;
@@ -285,15 +305,49 @@ class FolderIndex {
         date: d.date,
         lang: d.lang,
         count,
-        snippet: re ? TextMatch.snippets(d.norm, re, 1)[0] : null,
+        snippet: re ? TextMatch.snippets(d.norm, re, 1, 70, d.joins)[0] : null,
       });
     }
-    const byDate = (a, b) => (b.date || '').localeCompare(a.date || '') || a.name.localeCompare(b.name);
     // Oldest first; files without a date stay at the end, as in newest first.
     const byOldest = (a, b) => (!a.date - !b.date) || (a.date || '').localeCompare(b.date || '') || a.name.localeCompare(b.name);
     const order = { count: (a, b) => b.count - a.count || byDate(a, b), oldest: byOldest }[sort] || byDate;
     results.sort(order);
     return { files: results.length, matches, results };
+  }
+
+  // The files that contain a longer text read from a picture, the closest first. Each result has a
+  // score (0 to 1): how much of the text is in the file, see buildPassage. close is false when no file
+  // really has it, and the results are only the nearest ones.
+  searchPassage(text, filters = {}) {
+    const passage = TextMatch.buildPassage(text);
+    if (!passage) return { files: 0, matches: 0, results: [], close: false };
+    const found = [];
+    let best = 0;
+    for (const d of this.filtered(filters)) {
+      const at = passage.find(d.norm);
+      if (!at) continue;
+      found.push({ d, at });
+      best = Math.max(best, at.score);
+    }
+    // Many files share most of a few words, but hardly any share half of a paragraph: the shorter the
+    // text, the nearer to the best file another one must be to be listed (90% at 20 letters, 50% from 100).
+    const share = 0.9 - 0.4 * Math.min(1, Math.max(0, (passage.letters - 20) / 80));
+    const cut = Math.max(0.35, best * share);
+    const results = found
+      .filter(({ at }) => at.score >= cut)
+      .map(({ d, at }) => ({
+        rel: d.rel,
+        name: d.name,
+        ext: d.ext,
+        date: d.date,
+        lang: d.lang,
+        count: 1,
+        score: at.score,
+        snippet: TextMatch.passageSnippet(d.norm, at, d.joins),
+      }));
+    const percent = (r) => Math.floor(r.score * 100);
+    results.sort((a, b) => percent(b) - percent(a) || byDate(a, b));
+    return { files: results.length, matches: results.length, results, close: best >= 0.5 };
   }
 
   get(rel) {
