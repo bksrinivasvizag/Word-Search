@@ -2,11 +2,11 @@
 
 A desktop app for Windows and macOS. You choose a folder of murli documents (Telugu, Hindi, English, all Unicode) and type or paste a word. The left block lists every file that contains it, with the date, the number of matches and a preview line. Clicking a file opens it in the right block, with every match highlighted.
 
-## Download Word Search 0.9.0
+## Download Word Search 0.9.1
 
 | Computer | Download |
 |---|---|
-| **Windows** | [Word-Search-Setup-0.9.0.exe](https://github.com/bksrinivasvizag/Word-Search/releases/download/v0.9.0/Word-Search-Setup-0.9.0.exe) |
+| **Windows** | [Word-Search-Setup-0.9.1.exe](https://github.com/bksrinivasvizag/Word-Search/releases/download/v0.9.1/Word-Search-Setup-0.9.1.exe) |
 | **Mac with Apple chip** (M1 and newer) | [Word-Search-0.7.0-arm64.dmg](https://github.com/bksrinivasvizag/Word-Search/releases/download/v0.7.0/Word-Search-0.7.0-arm64.dmg) (0.7.0: no image search or automatic updates yet) |
 
 - **Windows:** run the Setup file. If "Windows protected your PC" appears, click *More info → Run anyway* (the installer isn't code-signed).
@@ -16,7 +16,7 @@ All versions: [Releases](https://github.com/bksrinivasvizag/Word-Search/releases
 
 ## Updates
 
-On Windows, Word Search updates itself from 0.9.0 on. Install 0.9.0 by hand once; later versions come by themselves.
+On Windows, Word Search updates itself from 0.9.0 on. If you have an older version, install the newest one by hand once; later versions come by themselves.
 
 - It looks for a new version on this project's releases page shortly after it starts and every 4 hours, and downloads it in the background. The new version is installed when you close the app. Your folder and settings are kept.
 - The **version button** at the top right (`v0.9.0`) shows what is happening. When it says **Update ready**, *Restart now* installs the new version at once.
@@ -48,6 +48,7 @@ To try the app without your own files, run `npm run samples`. It writes a few ma
 | Contains | the letters anywhere, even inside other words |
 
 - Several words match as a phrase.
+- The preview in the list keeps paragraphs apart, as they are in the file.
 - English matching ignores capital and small letters.
 - Hidden joiner characters (ZWJ/ZWNJ) and composed or decomposed vowel signs don't stop a match.
 - A word split across formatting in Word (part bold, part normal) is still found and highlighted.

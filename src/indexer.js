@@ -13,6 +13,9 @@ const TextMatch = require('./textmatch');
 const CACHE_VERSION = 2;
 const READ_CONCURRENCY = 4;
 
+// Worked out when a file is first listed, and kept while its text is.
+const printedLines = (d) => (d.printed ??= TextMatch.hasPrintedLines(d.norm));
+
 function detectLanguage(text) {
   const sample = text.slice(0, 6000);
   let te = 0, hi = 0, en = 0;
@@ -305,7 +308,7 @@ class FolderIndex {
         date: d.date,
         lang: d.lang,
         count,
-        snippet: re ? TextMatch.snippets(d.norm, re, 1, 70, d.joins)[0] : null,
+        snippet: re ? TextMatch.snippets(d.norm, re, 1, 70, d.joins, printedLines(d))[0] : null,
       });
     }
     // Oldest first; files without a date stay at the end, as in newest first.
@@ -343,7 +346,7 @@ class FolderIndex {
         lang: d.lang,
         count: 1,
         score: at.score,
-        snippet: TextMatch.passageSnippet(d.norm, at, d.joins),
+        snippet: TextMatch.passageSnippet(d.norm, at, d.joins, printedLines(d)),
       }));
     const percent = (r) => Math.floor(r.score * 100);
     results.sort((a, b) => percent(b) - percent(a) || byDate(a, b));

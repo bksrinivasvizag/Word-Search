@@ -7,6 +7,7 @@ const path = require('path');
 const mammoth = require('mammoth');
 const JSZip = require('jszip');
 const WordExtractor = require('word-extractor');
+const TextMatch = require('./textmatch');
 
 const TYPES = [
   { ext: 'docx', label: 'Word (.docx)' },
@@ -373,17 +374,9 @@ async function readHtml(file) {
   return paragraphsToHtml(await readParagraphs(file));
 }
 
-// Many murli files were made from printed pages: every printed line is a paragraph of its own, placed by
-// its indent. The viewer shows such a file line by line, as Word does, and never breaks a line in two.
-// Files with real paragraphs have some far longer than a line.
-const LONGEST_LINE = 140; // letters; the lines of an A4 page have 90 to 125
-function hasPrintedLines(html) {
-  const lengths = html
-    .split('</p>')
-    .map((p) => p.replace(/<[^>]*>/g, '').replace(/&\w+;/g, ' ').trim().length)
-    .filter(Boolean);
-  return lengths.length >= 10 && Math.max(...lengths) <= LONGEST_LINE && lengths.filter((n) => n > 60).length >= lengths.length * 0.4;
-}
+// The viewer shows a file made from printed pages line by line, as Word does, and never breaks a line in
+// two. Each line is placed by its indent.
+const hasPrintedLines = (html) => TextMatch.hasPrintedLines(html.replace(/<\/p>/g, '\n').replace(/<[^>]*>/g, '').replace(/&\w+;/g, ' '));
 
 // mammoth leaves out indents and centring. They are passed on as classes, which the viewer uses for files
 // with printed lines: "center", and "in5" for a line that starts 5 letter heights further right than most.

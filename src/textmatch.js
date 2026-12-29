@@ -145,16 +145,86 @@
     return n;
   }
 
+  /* ---------- Paragraphs, for the previews in the list ---------- */
+  // Many murli files were made from printed pages: every printed line is a paragraph of its own. Files
+  // with real paragraphs have some far longer than a line.
+  const LONGEST_LINE = 140; // letters; the lines of an A4 page have 90 to 125
+  function hasPrintedLines(text) {
+    let lines = 0;
+    let long = 0;
+    for (let from = 0; from < text.length; ) {
+      let to = text.indexOf('\n', from);
+      if (to < 0) to = text.length;
+      const n = text.slice(from, to).trim().length;
+      if (n > LONGEST_LINE) return false;
+      if (n) lines++;
+      if (n > 60) long++;
+      from = to + 1;
+    }
+    return lines >= 10 && long >= lines * 0.4;
+  }
+
+  // In such a file, where does a real paragraph end? Where the first word of the next line would still
+  // have fitted on the line, where the next line starts with a label (वरदान:-, 2), ओम् शान्ति।), and
+  // after the title of the blessing, which ends in भव.
+  const LABEL_RE = /^(?:[\p{L}\p{M}]{2,15}(?: [\p{L}\p{M}]{1,10}){0,4}\s?:\s?[-–—]|\(?\p{Nd}{1,2}\s?[).]\s|ओम् शान्ति\s?[।|])/u;
+  const BLESSING_RE = /(?<![\p{L}\p{M}])भव[^\p{L}\p{N}]*$/u;
+
+  // About how wide a line is printed, in letters: vowel signs above and below take no room.
+  function printedWidth(line) {
+    let w = 0;
+    for (const c of line.replace(/\s+/g, ' ')) {
+      if (c === ' ' || /\p{Mc}/u.test(c)) w += 0.45;
+      else if (c === '\u094d') w -= 0.35; // the letter before it is drawn as a half letter
+      else if (/[\p{L}\p{N}]/u.test(c)) w += 1;
+      else if (!/\p{M}/u.test(c)) w += 0.4;
+    }
+    return w;
+  }
+
+  const lineBefore = (text, at) => {
+    while (at > 0 && /\s/.test(text[at - 1])) at--;
+    const from = text.lastIndexOf('\n', at - 1) + 1;
+    return { from, text: at > 0 ? text.slice(from, at).trim() : '' };
+  };
+  const lineAfter = (text, at) => {
+    while (at < text.length && /\s/.test(text[at])) at++;
+    let to = text.indexOf('\n', at);
+    if (to < 0) to = text.length;
+    return { to, text: text.slice(at, to).trim() };
+  };
+
+  function endsParagraph(text, at) {
+    const line = lineBefore(text, at);
+    const next = lineAfter(text, at);
+    if (LABEL_RE.test(next.text)) return true;
+    const before = lineBefore(text, line.from).text;
+    if (BLESSING_RE.test(line.text) && (LABEL_RE.test(line.text) || LABEL_RE.test(before))) return true;
+    // Indented parts have shorter lines, so the room is that of the lines around this one.
+    const room = Math.max(...[before, line.text, next.text, lineAfter(text, next.to).text].map(printedWidth));
+    return printedWidth(line.text) + 0.45 + printedWidth(next.text.split(/\s/)[0]) < room * 0.88;
+  }
+
   // Preview of the match normText.slice(s, e) with some text around it, recomposed (NFC) for display.
   // With joins (from normalizeKeepingJoins), the invisible characters are put back so words look as
-  // in the file.
-  function preview(normText, s, e, radius, joins = null) {
+  // in the file. Paragraphs are kept apart by a line break, all other spacing is one space.
+  // printed: the file has printed lines (hasPrintedLines).
+  function preview(normText, s, e, radius, joins = null, printed = false) {
     let a = Math.max(0, s - radius);
     let b = Math.min(normText.length, e + radius);
     // Do not start or end in the middle of a word.
     while (a > 0 && a < s && !/\s/.test(normText[a - 1])) a++;
     while (b < normText.length && b > e && !/\s/.test(normText[b])) b--;
-    const clean = (x, y) => withJoins(normText, joins, x, y).replace(/\s+/g, ' ').normalize('NFC');
+    const breaks = [];
+    for (let at = normText.indexOf('\n', a); at >= 0 && at < b; at = normText.indexOf('\n', at + 1)) {
+      if (breaks.length && !normText.slice(breaks[breaks.length - 1], at).trim()) continue; // blank lines
+      if (!printed || endsParagraph(normText, at)) breaks.push(at);
+    }
+    const clean = (x, y) => {
+      const cuts = [x, ...breaks.filter((at) => at >= x && at < y), y];
+      const parts = cuts.slice(1).map((to, i) => withJoins(normText, joins, cuts[i], to).replace(/\s+/g, ' '));
+      return parts.join('\n').replace(/ ?\n ?/g, '\n').normalize('NFC');
+    };
     return {
       before: (a > 0 ? '…' : '') + clean(a, s).trimStart(),
       match: clean(s, e),
@@ -163,10 +233,10 @@
   }
 
   // Previews of the first match(es).
-  function snippets(normText, regex, max = 1, radius = 70, joins = null) {
+  function snippets(normText, regex, max = 1, radius = 70, joins = null, printed = false) {
     const out = [];
     forEachMatch(normText, regex, (s, e) => {
-      out.push(preview(normText, s, e, radius, joins));
+      out.push(preview(normText, s, e, radius, joins, printed));
       return out.length < max;
     });
     return out;
@@ -300,14 +370,14 @@
   }
 
   // Preview for the list: how the passage starts in the file.
-  function passageSnippet(normText, { start, end }, joins = null, longest = 180) {
+  function passageSnippet(normText, { start, end }, joins = null, printed = false, longest = 180) {
     let e = end;
     if (end - start > longest) {
       e = start + longest;
       while (e > start + 1 && !/\s/.test(normText[e])) e--;
     }
-    return preview(normText, start, e, 30, joins);
+    return preview(normText, start, e, 30, joins, printed);
   }
 
-  return { MODES, normalize, normalizeWithMap, normalizeKeepingJoins, withJoins, buildRegex, forEachMatch, countMatches, snippets, buildPassage, passageSnippet };
+  return { MODES, normalize, normalizeWithMap, normalizeKeepingJoins, withJoins, buildRegex, forEachMatch, countMatches, hasPrintedLines, snippets, buildPassage, passageSnippet };
 });

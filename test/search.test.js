@@ -417,6 +417,39 @@ test('no internet: shown only when the user asked', () => {
   assert.strictEqual(status(), 'latest');
 });
 
+const previewOf = (text, query, printed) => {
+  const [s] = TextMatch.snippets(TextMatch.normalize(text), TextMatch.buildRegex(query, 'exact'), 1, 70, null, printed);
+  return `${s.before}[${s.match}]${s.after}`;
+};
+
+test('the preview in the list keeps paragraphs apart', () => {
+  // Word files have an empty line between paragraphs in their text, RTF files have none.
+  const parts = ['The garden was quiet.', 'Second part:-  the \t children came', 'and watered it.'];
+  for (const gap of ['\n\n', '\n', ' \n \n\n ']) {
+    assert.strictEqual(previewOf(parts.join(gap), 'children'), 'The garden was quiet.\nSecond part:- the [children] came\nand watered it.');
+  }
+  assert.strictEqual(previewOf('one two\n\nthree four', 'two three'), 'one [two\nthree] four'); // a phrase over two paragraphs
+  assert.strictEqual(previewOf('one\n\ntwo\n\n', 'two'), 'one\n[two]'); // nothing after the last one
+});
+
+test('the preview joins printed lines, and keeps real paragraphs apart', () => {
+  const line = 'यह एक छपी हुई पंक्ति है जो पन्ने के एक किनारे से दूसरे किनारे तक जाती है और फिर अगली';
+  const text = [
+    ...Array(9).fill(line),
+    'पंक्ति में माली आया।', // a short line ends its paragraph
+    line,
+    line + ' पौधा', // a full line, but the next one starts with a label
+    'वरदान:- बगीचे में रोज़ पानी देने वाले सदा खुश और सबको छाया देने वाले सच्चे माली भव',
+    'जो बच्चे बगीचे में रोज़ पानी देते हैं उनके फूल सदा खिले रहते हैं और सबको खुशबू देते हैं',
+    'और फिर सब मिलकर गीत गाते हैं।',
+  ].join('\n\n');
+  assert.strictEqual(TextMatch.hasPrintedLines(text), true);
+  assert.match(previewOf(text, 'माली आया', true), /अगली पंक्ति में \[माली आया\]।\nयह एक छपी/);
+  assert.match(previewOf(text, 'पौधा', true), /फिर अगली \[पौधा\]\nवरदान:- बगीचे/);
+  assert.match(previewOf(text, 'सच्चे माली', true), /\[सच्चे माली\] भव\nजो बच्चे/);
+  assert.match(previewOf(text, 'गीत', true), /खुशबू देते हैं और फिर सब मिलकर \[गीत\] गाते हैं।$/);
+});
+
 /* ---------- Search by picture ---------- */
 // The text in test/fixtures/*-picture.png (made up).
 const PICTURES = {

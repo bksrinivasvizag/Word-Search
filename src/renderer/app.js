@@ -509,7 +509,14 @@ function resultItem(r) {
   if (r.date) li.append(el('div', 'r-name', r.rel));
   if (r.snippet) {
     const snip = el('div', 'r-snip');
-    snip.append(r.snippet.before, el('mark', null, r.snippet.match), r.snippet.after);
+    // Each paragraph on its own, as in the file.
+    let para = snip.appendChild(el('div'));
+    for (const [text, marked] of [[r.snippet.before], [r.snippet.match, true], [r.snippet.after]]) {
+      text.split('\n').forEach((part, i) => {
+        if (i) para = snip.appendChild(el('div'));
+        if (part) para.append(marked ? el('mark', null, part) : part);
+      });
+    }
     li.append(snip);
   }
   li.addEventListener('click', () => openDoc(r.rel));
